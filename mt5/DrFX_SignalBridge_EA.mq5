@@ -59,6 +59,9 @@ input ENUM_SB_EXIT InpTP3Action=SB_EXIT_OFF;
 input double InpPartialPercent=50;
 input int InpBreakEvenBufferPoints=0;
 
+input group "=== Entry zone signals ==="
+input int InpLimitExpiryMinutes=30; // Zone LIMIT lifetime when price is outside the entry zone (1-1440 min)
+
 input group "=== Live Panel ==="
 input bool InpShowPanel=true;
 input bool InpCompact=false;
@@ -270,8 +273,11 @@ void LoadPolicyDefaults(){
  g_policyDirty=GlobalVariableCheck(RiskKey("policy_dirty"))&&GlobalVariableGet(RiskKey("policy_dirty"))==1;if(changed){g_policyDirty=true;GlobalVariableSet(RiskKey("policy_dirty"),1);SavePolicyDefaults();}else if(GlobalVariableCheck(RiskKey("p1"))){g_policy1=PolicyName((int)GlobalVariableGet(RiskKey("p1")));g_policy2=PolicyName((int)GlobalVariableGet(RiskKey("p2")));g_policy3=PolicyName((int)GlobalVariableGet(RiskKey("p3")));g_policyPartial=GlobalVariableGet(RiskKey("pp"));g_policyBuffer=(int)GlobalVariableGet(RiskKey("pb"));}
  GlobalVariableSet(RiskKey("input_sig"),sig);GlobalVariablesFlush();g_reportResetFloor=GlobalVariableCheck(RiskKey("report_since"))?(long)GlobalVariableGet(RiskKey("report_since")):0;g_reportViewSince=BrokerDay();g_reportSince=(long)MathMax(g_reportResetFloor,g_reportViewSince);
 }
-double PolicyClosePrice(double t1,double t2,double t3){double levels[3];levels[0]=t1;levels[1]=t2;levels[2]=t3;for(int i=0;i<3;i++)if(PolicyAction(i)=="CLOSE")return levels[i];return 0;}
-void SavePositionPolicy(string tag,double t1,double t2,double t3,double lots){double levels[3];levels[0]=t1;levels[1]=t2;levels[2]=t3;for(int i=0;i<3;i++){GlobalVariableSet(PK(tag,"t"+IntegerToString(i)),levels[i]);GlobalVariableSet(PK(tag,"a"+IntegerToString(i)),PolicyCode(PolicyAction(i)));}GlobalVariableSet(PK(tag,"pct"),g_policyPartial);GlobalVariableSet(PK(tag,"buf"),g_policyBuffer);GlobalVariableSet(PK(tag,"vol"),lots);GlobalVariablesFlush();}
+// The configured full-close target falls back to the signal's last given target
+// when the signal carries fewer targets than the policy's CLOSE index.
+int PolicyCloseIndex(double t1,double t2,double t3){double levels[3];levels[0]=t1;levels[1]=t2;levels[2]=t3;for(int i=0;i<3;i++)if(PolicyAction(i)=="CLOSE"){if(levels[i]>0)return i;for(int j=i-1;j>=0;j--)if(levels[j]>0)return j;return -1;}return -1;}
+double PolicyClosePrice(double t1,double t2,double t3){double levels[3];levels[0]=t1;levels[1]=t2;levels[2]=t3;int i=PolicyCloseIndex(t1,t2,t3);return i>=0?levels[i]:0;}
+void SavePositionPolicy(string tag,double t1,double t2,double t3,double lots){double levels[3];levels[0]=t1;levels[1]=t2;levels[2]=t3;int closeAt=PolicyCloseIndex(t1,t2,t3);for(int i=0;i<3;i++){int code=PolicyCode(PolicyAction(i));if(closeAt>=0&&i==closeAt)code=2;else if(closeAt>=0&&i>closeAt)code=0;GlobalVariableSet(PK(tag,"t"+IntegerToString(i)),levels[i]);GlobalVariableSet(PK(tag,"a"+IntegerToString(i)),code);}GlobalVariableSet(PK(tag,"pct"),g_policyPartial);GlobalVariableSet(PK(tag,"buf"),g_policyBuffer);GlobalVariableSet(PK(tag,"vol"),lots);GlobalVariablesFlush();}
 void QueueTargetEvent(string tag,int i,int state){GlobalVariableSet(PK(tag,"e"+IntegerToString(i)),state);GlobalVariablesFlush();}
 void FlushTargetEvents(){if(!CloudConnected())return;int count=0;for(int n=GlobalVariablesTotal()-1;n>=0&&count<12;n--){string key=GlobalVariableName(n);if(StringFind(key,g_riskPrefix)!=0)continue;string tail=StringSubstr(key,StringLen(g_riskPrefix));if(StringLen(tail)!=14||StringSubstr(tail,12,1)!="e")continue;int i=(int)StringToInteger(StringSubstr(tail,13));if(i<0||i>2)continue;string tag=StringSubstr(tail,0,12);int state=(int)GlobalVariableGet(key);if(GlobalVariableCheck(PK(tag,"ack"+IntegerToString(i)))&&GlobalVariableGet(PK(tag,"ack"+IntegerToString(i)))==state)continue;if(SendLine("TARGET_EVENT|"+tag+"|"+IntegerToString(i)+"|"+IntegerToString(state)+"|"+IntegerToString((int)GlobalVariableGet(PK(tag,"a"+IntegerToString(i))))))count++;}}
 void PolicyHit(string tag,int i){string key=PK(tag,"h"+IntegerToString(i));if(!GlobalVariableCheck(key)){GlobalVariableSet(key,(double)TimeCurrent());GlobalVariablesFlush();QueueTargetEvent(tag,i,1);}}
@@ -334,7 +340,7 @@ string ReportTelemetry(){RefreshReport();return "|"+N64(g_reportSignals)+"|"+N64
 #include "DealHistory.mqh"
 
 string TestCapabilities(){
- string deal=InpEnableDealHistory?",broker-symbol-v1,deal-history-v1":",broker-symbol-v1";
+ string deal=InpEnableDealHistory?",broker-symbol-v1,deal-history-v1,entry-range-v1,manage-v2":",broker-symbol-v1,entry-range-v1,manage-v2";
  if(g_testLock==INVALID_HANDLE||!InpEnableConnectionTest||g_testCorrupt)return "risk-v1,test-config-v1"+deal;
  if(AccountMode()=="DEMO"&&InpEnableDemoExecution)return "timed-test-v1,timed-test-v2,test-config-v1,risk-v1,exit-policy-v1,reports-v1"+deal;
  if(AccountMode()=="LIVE"&&InpEnableLiveConnectionTest)return "live-test-v2,test-config-v1,risk-v1,exit-policy-v1,reports-v1"+deal;
@@ -438,7 +444,7 @@ bool RegisterPending(string tag,string id){for(int i=0;i<MAX_PENDING;i++){if(g_p
 string ResolvePending(string tag){for(int i=0;i<MAX_PENDING;i++)if(g_pendingTag[i]==tag)return g_pendingId[i];return "";}
 void ClearPending(string tag){bool changed=false;for(int i=0;i<MAX_PENDING;i++)if(g_pendingTag[i]==tag){g_pendingTag[i]="";g_pendingId[i]="";changed=true;}if(changed)PendingSave();}
 void ClearPendingById(string id){bool changed=false;for(int i=0;i<MAX_PENDING;i++)if(g_pendingId[i]==id){g_pendingTag[i]="";g_pendingId[i]="";changed=true;}if(changed)PendingSave();}
-bool FinalReceiptAckClearsPending(string status){return status=="FILLED"||status=="BROKER_REJECTED"||status=="DUPLICATE";}
+bool FinalReceiptAckClearsPending(string status){return status=="FILLED"||status=="BROKER_REJECTED"||status=="DUPLICATE"||status=="EXPIRED";}
 bool HasPending(){for(int i=0;i<MAX_PENDING;i++)if(g_pendingId[i]!="")return true;return false;}
 
 string ResolveSymbol(string requested){if((requested=="XAUUSD"||requested==InpGoldSymbol)&&InpGoldSymbol!=""){if(SymbolSelect(InpGoldSymbol,true))return InpGoldSymbol;return "";}string s=InpSymbolPrefix+requested+InpSymbolSuffix;if(SymbolSelect(s,true))return s;if(SymbolSelect(requested,true))return requested;return "";}
@@ -551,31 +557,165 @@ bool HasAnyPositionOnSymbol(string sym){
  return false;
 }
 bool HistoryHasTag(string tag,ulong &dealOut){string want="SB:"+tag;if(!HistorySelect(TimeCurrent()-7*86400,TimeCurrent()+60))return false;for(int i=HistoryDealsTotal()-1;i>=0;i--){ulong d=HistoryDealGetTicket(i);if(d==0)continue;if((long)HistoryDealGetInteger(d,DEAL_MAGIC)!=InpMagic)continue;if(StringFind(HistoryDealGetString(d,DEAL_COMMENT),want)>=0){dealOut=d;return true;}}return false;}
-void ReconcilePending(){if(!CloudConnected()||!HasPending())return;for(int i=0;i<MAX_PENDING;i++){string tag=g_pendingTag[i],id=g_pendingId[i];if(tag==""||id==""||FindReceipt(id,"FILLED")>=0||FindReceipt(id,"BROKER_REJECTED")>=0||FindReceipt(id,"DUPLICATE")>=0)continue;ulong ticket=0;string sym="";double volume=0,open=0,sl=0,tp=0;if(FindPosition(tag,ticket,sym,volume,open,sl,tp)){Receipt(id,"FILLED",N64((long)ticket),0,"reconciled open position after terminal restart");continue;}ulong deal=0;if(HistoryHasTag(tag,deal))Receipt(id,"FILLED",N64((long)deal),0,"reconciled broker history after terminal restart");}}
+// Entry-zone LIMIT orders carry the same SB:<tag> note as positions.
+ulong g_lastLimitSweep=0;
+string GVExpiry(string tag){return "SBX_"+tag;}
+bool FindOrder(string tag,ulong &ticket){string want="SB:"+tag;for(int i=OrdersTotal()-1;i>=0;i--){ulong t=OrderGetTicket(i);if(t==0)continue;if((long)OrderGetInteger(ORDER_MAGIC)!=InpMagic)continue;if(StringFind(OrderGetString(ORDER_COMMENT),want)!=0)continue;ticket=t;return true;}return false;}
+int CountMyOrders(){int n=0;for(int i=0;i<OrdersTotal();i++){ulong t=OrderGetTicket(i);if(t>0&&(long)OrderGetInteger(ORDER_MAGIC)==InpMagic)n++;}return n;}
+bool HistoryOrderClosedUnfilled(string tag,ulong &ticketOut){string want="SB:"+tag;if(!HistorySelect(TimeCurrent()-7*86400,TimeCurrent()+60))return false;for(int i=HistoryOrdersTotal()-1;i>=0;i--){ulong t=HistoryOrderGetTicket(i);if(t==0)continue;if((long)HistoryOrderGetInteger(t,ORDER_MAGIC)!=InpMagic)continue;if(StringFind(HistoryOrderGetString(t,ORDER_COMMENT),want)!=0)continue;long state=HistoryOrderGetInteger(t,ORDER_STATE);if(state==ORDER_STATE_EXPIRED||state==ORDER_STATE_CANCELED||state==ORDER_STATE_REJECTED){ticketOut=t;return true;}}return false;}
+// Local expiry for brokers without ORDER_TIME_SPECIFIED; harmless when the broker already expired it.
+void SweepExpiredLimits(){for(int i=OrdersTotal()-1;i>=0;i--){ulong t=OrderGetTicket(i);if(t==0||(long)OrderGetInteger(ORDER_MAGIC)!=InpMagic)continue;string note=OrderGetString(ORDER_COMMENT);if(StringFind(note,"SB:")!=0||StringLen(note)<15)continue;string tag=StringSubstr(note,3,12);if(!GlobalVariableCheck(GVExpiry(tag)))continue;if((long)TimeCurrent()<(long)GlobalVariableGet(GVExpiry(tag)))continue;trade.SetExpertMagicNumber(InpMagic);if(!trade.OrderDelete(t))g_lastExecution="LIMIT expiry cancel retry / "+trade.ResultRetcodeDescription();else g_lastExecution="Zone LIMIT expired unfilled";}}
+void ReconcilePending(){if(!CloudConnected()||!HasPending())return;for(int i=0;i<MAX_PENDING;i++){string tag=g_pendingTag[i],id=g_pendingId[i];if(tag==""||id==""||FindReceipt(id,"FILLED")>=0||FindReceipt(id,"BROKER_REJECTED")>=0||FindReceipt(id,"DUPLICATE")>=0)continue;ulong ticket=0;string sym="";double volume=0,open=0,sl=0,tp=0;if(FindPosition(tag,ticket,sym,volume,open,sl,tp)){Receipt(id,"FILLED",N64((long)ticket),0,"reconciled open position after terminal restart");continue;}ulong deal=0;if(HistoryHasTag(tag,deal)){Receipt(id,"FILLED",N64((long)deal),0,"reconciled broker history after terminal restart");continue;}ulong live=0;if(FindOrder(tag,live))continue;ulong closed=0;if(GlobalVariableCheck(GVExpiry(tag))&&FindReceipt(id,"EXPIRED")<0&&HistoryOrderClosedUnfilled(tag,closed)){Receipt(id,"EXPIRED",N64((long)closed),0,"entry-zone LIMIT expired or cancelled unfilled; nothing opened");GlobalVariableDel(GVExpiry(tag));GlobalVariablesFlush();}}}
 bool DemoGate(string id){if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO){Receipt(id,"ACCOUNT_MISMATCH","",0,"DEMO execution refused on non-demo account");return false;}if(!InpEnableDemoExecution){Receipt(id,"REJECTED","",0,"enable InpEnableDemoExecution first");return false;}if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED)||!MQLInfoInteger(MQL_TRADE_ALLOWED)){Receipt(id,"REJECTED","",0,"Algo Trading disabled");return false;}return true;}
 
-void HandleOpen(string id,string mode,string side,string requested,string tag,string volumeMode,double volumeValue,double referencePrice,double sl,double tp1,double tp2,double tp3,long expiresMs,bool exactGoldSymbol,string commentDetail){
+double LotsForRiskAt(string sym,double entry,double sl,double riskPct){if(riskPct<=0)return 0;if(riskPct>InpMaxRiskPercent)riskPct=InpMaxRiskPercent;double dist=MathAbs(entry-sl),tickSize=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_SIZE),tickValue=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_VALUE_LOSS);if(tickValue<=0)tickValue=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_VALUE);if(dist<=0||tickSize<=0||tickValue<=0)return 0;double riskMoney=AccountInfoDouble(ACCOUNT_BALANCE)*riskPct/100.0,lossPerLot=(dist/tickSize)*tickValue;if(riskMoney<=0||lossPerLot<=0)return 0;return NormalizeVolume(sym,riskMoney/lossPerLot);}
+// Entry zone plan: 0 = market now, 1 = LIMIT at the zone edge, -1 = reject (reason set).
+// BUY above the zone waits at the upper edge; SELL below the zone waits at the lower edge.
+// Price beyond the zone toward the stop is never chased.
+int EntryZonePlan(string sym,bool buy,double current,double zmin,double zmax,double &limitPrice,string &reason){
+ limitPrice=0;reason="";
+ if(zmin<=0||zmax<=zmin)return 0;
+ if(current>=zmin&&current<=zmax)return 0;
+ double point=SymbolInfoDouble(sym,SYMBOL_POINT),tick=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_SIZE);if(tick<=0)tick=point;
+ if(point<=0||tick<=0){reason="ENTRY_ZONE: broker tick size unavailable";return -1;}
+ double edge=buy?zmax:zmin;
+ if(buy?current<zmin:current>zmax){reason="ENTRY_ZONE_PASSED: price is beyond the entry zone toward SL; not chasing";return -1;}
+ double gap=MathAbs(current-edge);
+ if(gap/edge*100.0>InpMaxPriceDeviationPct){reason="ENTRY_ZONE_TOO_FAR: price too far from the entry zone";return -1;}
+ if(gap<=InpSlippagePoints*point)return 0;
+ double stops=MathMax((double)SymbolInfoInteger(sym,SYMBOL_TRADE_STOPS_LEVEL),(double)SymbolInfoInteger(sym,SYMBOL_TRADE_FREEZE_LEVEL))*point;
+ if(gap<=stops){reason="ENTRY_ZONE: price too close to the zone edge for a pending order";return -1;}
+ limitPrice=buy?MathFloor(edge/tick+1e-9)*tick:MathCeil(edge/tick-1e-9)*tick;
+ limitPrice=NormalizeDouble(limitPrice,(int)SymbolInfoInteger(sym,SYMBOL_DIGITS));
+ return 1;
+}
+bool PendingStopsValid(string sym,bool buy,double price,double sl,double tp){double point=SymbolInfoDouble(sym,SYMBOL_POINT);double minDist=(double)SymbolInfoInteger(sym,SYMBOL_TRADE_STOPS_LEVEL)*point;if(buy){if(sl>=price||tp<=price)return false;if(price-sl<minDist||tp-price<minDist)return false;}else{if(sl<=price||tp>=price)return false;if(sl-price<minDist||price-tp<minDist)return false;}MqlTick tick;if(!SymbolInfoTick(sym,tick))return false;if(point>0&&InpMaxSpreadPoints>0&&(tick.ask-tick.bid)/point>InpMaxSpreadPoints)return false;return true;}
+void PlaceZoneLimit(string id,string tag,string sym,bool buy,double lots,double price,double sl,double tp,string note){
+ int minutes=(int)MathMax(1,MathMin(1440,InpLimitExpiryMinutes));
+ datetime expiry=(datetime)((long)TimeCurrent()+(long)minutes*60);
+ long modes=SymbolInfoInteger(sym,SYMBOL_EXPIRATION_MODE);bool specified=(modes&SYMBOL_EXPIRATION_SPECIFIED)!=0;
+ ENUM_ORDER_TYPE_TIME timeType=specified?ORDER_TIME_SPECIFIED:ORDER_TIME_GTC;
+ GlobalVariableSet(GVExpiry(tag),(double)expiry);GlobalVariableSet(GVVol(tag),lots);FlushTradeIdentity();
+ bool ok=buy?trade.BuyLimit(lots,price,sym,sl,tp,timeType,specified?expiry:(datetime)0,note):trade.SellLimit(lots,price,sym,sl,tp,timeType,specified?expiry:(datetime)0,note);
+ long rc=(long)trade.ResultRetcode();int digits=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
+ if(!ok||(rc!=TRADE_RETCODE_DONE&&rc!=TRADE_RETCODE_PLACED)){GlobalVariableDel(GVExpiry(tag));GlobalVariablesFlush();Receipt(id,"BROKER_REJECTED","",rc,"zone LIMIT "+trade.ResultRetcodeDescription());return;}
+ g_lastExecution=(buy?"BUY":"SELL")+" LIMIT "+DoubleToString(price,digits);
+ Receipt(id,"SUBMITTED",N64((long)trade.ResultOrder()),rc,(buy?"BUY":"SELL")+" LIMIT "+DoubleToString(price,digits)+" at entry-zone edge; expires in "+IntegerToString(minutes)+" min");
+}
+// ---- Reply / edit management (manage-v2) ----
+bool BreakEvenApplied(string tag){if(GlobalVariableCheck(PK(tag,"mbe")))return true;for(int i=0;i<3;i++){string s=PK(tag,"s"+IntegerToString(i));if((int)GlobalVariableGet(PK(tag,"a"+IntegerToString(i)))==1&&GlobalVariableCheck(s)&&GlobalVariableGet(s)==2)return true;}return false;}
+bool TargetHit(string tag,int i){return GlobalVariableCheck(PK(tag,"h"+IntegerToString(i)));}
+double EditedCloseLevel(string tag,double t1,double t2,double t3){double levels[3];levels[0]=t1;levels[1]=t2;levels[2]=t3;if(!GlobalVariableCheck(PK(tag,"vol")))return PolicyClosePrice(t1,t2,t3);for(int i=0;i<3;i++)if((int)GlobalVariableGet(PK(tag,"a"+IntegerToString(i)))==2){if(TargetHit(tag,i))return GlobalVariableGet(PK(tag,"t"+IntegerToString(i)));if(levels[i]>0)return levels[i];for(int j=i-1;j>=0;j--)if(levels[j]>0)return levels[j];return 0;}return 0;}
+void SaveEditedLevels(string tag,double t1,double t2,double t3){if(!GlobalVariableCheck(PK(tag,"vol")))return;double levels[3];levels[0]=t1;levels[1]=t2;levels[2]=t3;for(int i=0;i<3;i++)if(!TargetHit(tag,i))GlobalVariableSet(PK(tag,"t"+IntegerToString(i)),levels[i]);GlobalVariablesFlush();}
+void ManageBreakEven(string id,string tag,ulong ticket){
+ if(!PositionSelectByTicket(ticket)){Receipt(id,"ERROR",N64((long)ticket),0,"position disappeared before break-even");return;}
+ string sym=PositionGetString(POSITION_SYMBOL);double open=PositionGetDouble(POSITION_PRICE_OPEN),sl=PositionGetDouble(POSITION_SL),tp=PositionGetDouble(POSITION_TP);bool buy=(ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY;int digits=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
+ double point=SymbolInfoDouble(sym,SYMBOL_POINT),step=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_SIZE);if(step<=0)step=point;if(step<=0){Receipt(id,"REJECTED",N64((long)ticket),0,"broker tick size unavailable");return;}
+ double bufferPoints=GlobalVariableCheck(PK(tag,"buf"))?GlobalVariableGet(PK(tag,"buf")):(double)g_policyBuffer;
+ double wanted=buy?MathCeil((open+bufferPoints*point)/step)*step:MathFloor((open-bufferPoints*point)/step)*step;wanted=NormalizeDouble(wanted,digits);
+ if((buy&&sl>0&&sl>=wanted)||(!buy&&sl>0&&sl<=wanted)){GlobalVariableSet(PK(tag,"mbe"),1);GlobalVariablesFlush();Receipt(id,"DUPLICATE",N64((long)ticket),0,"stop already at or beyond break-even");return;}
+ MqlTick q;if(!SymbolInfoTick(sym,q)){Receipt(id,"REJECTED",N64((long)ticket),0,"no broker quote");return;}
+ double distance=MathMax((double)SymbolInfoInteger(sym,SYMBOL_TRADE_STOPS_LEVEL),(double)SymbolInfoInteger(sym,SYMBOL_TRADE_FREEZE_LEVEL))*point;
+ if((buy&&q.bid-wanted<=distance)||(!buy&&wanted-q.ask<=distance)){Receipt(id,"REJECTED",N64((long)ticket),0,"price not beyond break-even by the broker stop distance; position unchanged");return;}
+ trade.SetExpertMagicNumber(InpMagic);trade.SetTypeFillingBySymbol(sym);
+ bool ok=trade.PositionModify(ticket,wanted,tp);long rc=(long)trade.ResultRetcode();
+ if(ok&&rc==TRADE_RETCODE_DONE){GlobalVariableSet(PK(tag,"mbe"),1);GlobalVariablesFlush();g_lastExecution="Risk-free: SL at break-even";Receipt(id,"FILLED",N64((long)ticket),rc,"stop moved to break-even "+DoubleToString(wanted,digits));return;}
+ Receipt(id,"BROKER_REJECTED",N64((long)ticket),rc,"break-even "+trade.ResultRetcodeDescription());
+}
+// SL_MOVE (explicit new stop) and MODIFY (edited signal: new SL + targets).
+void ManageStops(string id,string tag,ulong ticket,double newSl,bool modifyTargets,double t1,double t2,double t3){
+ if(!PositionSelectByTicket(ticket)){Receipt(id,"ERROR",N64((long)ticket),0,"position disappeared before modification");return;}
+ string sym=PositionGetString(POSITION_SYMBOL);double sl=PositionGetDouble(POSITION_SL),tp=PositionGetDouble(POSITION_TP);bool buy=(ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY;int digits=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
+ double point=SymbolInfoDouble(sym,SYMBOL_POINT),tick=SymbolInfoDouble(sym,SYMBOL_TRADE_TICK_SIZE);if(tick<=0)tick=point;
+ double wantSl=newSl>0?NormalizeDouble(newSl,digits):sl,wantTp=tp;string note="";
+ if(newSl>0&&sl>0&&BreakEvenApplied(tag)&&((buy&&wantSl<sl)||(!buy&&wantSl>sl))){if(!modifyTargets){Receipt(id,"REJECTED",N64((long)ticket),0,"SL would loosen after break-even/risk-free; position unchanged");return;}wantSl=sl;note="; SL kept (no loosening after break-even)";}
+ MqlTick q;if(!SymbolInfoTick(sym,q)){Receipt(id,"REJECTED",N64((long)ticket),0,"no broker quote");return;}
+ if(modifyTargets){
+  double levels[3];levels[0]=t1;levels[1]=t2;levels[2]=t3;
+  for(int i=0;i<3;i++){if(levels[i]<=0||TargetHit(tag,i))continue;if(buy?q.bid>=levels[i]:q.ask<=levels[i]){Receipt(id,"REJECTED",N64((long)ticket),0,"edited TP"+IntegerToString(i+1)+" is already crossed; position unchanged");return;}}
+  double closeLevel=EditedCloseLevel(tag,t1,t2,t3);if(closeLevel<=0){Receipt(id,"REJECTED",N64((long)ticket),0,"edited signal lacks the configured full-close target");return;}
+  wantTp=NormalizeDouble(closeLevel,digits);
+ }
+ double distance=MathMax((double)SymbolInfoInteger(sym,SYMBOL_TRADE_STOPS_LEVEL),(double)SymbolInfoInteger(sym,SYMBOL_TRADE_FREEZE_LEVEL))*point;
+ if(buy){if(wantSl>0&&wantSl>=q.bid-distance){Receipt(id,"REJECTED",N64((long)ticket),0,"new SL is at or above the current price; position unchanged");return;}if(wantTp>0&&wantTp<=q.ask+distance){Receipt(id,"REJECTED",N64((long)ticket),0,"new TP is at or below the current price; position unchanged");return;}}
+ else{if(wantSl>0&&wantSl<=q.ask+distance){Receipt(id,"REJECTED",N64((long)ticket),0,"new SL is at or below the current price; position unchanged");return;}if(wantTp>0&&wantTp>=q.bid-distance){Receipt(id,"REJECTED",N64((long)ticket),0,"new TP is at or above the current price; position unchanged");return;}}
+ if(MathAbs(wantSl-sl)<tick*0.5&&MathAbs(wantTp-tp)<tick*0.5){if(modifyTargets)SaveEditedLevels(tag,t1,t2,t3);Receipt(id,"DUPLICATE",N64((long)ticket),0,"broker SL/TP already match"+note);return;}
+ trade.SetExpertMagicNumber(InpMagic);trade.SetTypeFillingBySymbol(sym);
+ bool ok=trade.PositionModify(ticket,wantSl,wantTp);long rc=(long)trade.ResultRetcode();
+ if(ok&&rc==TRADE_RETCODE_DONE){if(modifyTargets)SaveEditedLevels(tag,t1,t2,t3);g_lastExecution="SL/TP updated";Receipt(id,"FILLED",N64((long)ticket),rc,"SL "+DoubleToString(wantSl,digits)+" TP "+DoubleToString(wantTp,digits)+note);return;}
+ Receipt(id,"BROKER_REJECTED",N64((long)ticket),rc,"modify "+trade.ResultRetcodeDescription());
+}
+void ManageClosePercent(string id,string tag,ulong ticket,double pct){
+ if(pct<=0||pct>=100){Receipt(id,"REJECTED",N64((long)ticket),0,"close percent must be 1-99");return;}
+ if(!PositionSelectByTicket(ticket)){Receipt(id,"ERROR",N64((long)ticket),0,"position disappeared before partial close");return;}
+ string sym=PositionGetString(POSITION_SYMBOL);double volume=PositionGetDouble(POSITION_VOLUME),minLot=SymbolInfoDouble(sym,SYMBOL_VOLUME_MIN);ENUM_POSITION_TYPE ptype=(ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
+ double toClose=RoundVolume(sym,volume*pct/100.0);
+ if(toClose<minLot-1e-9){Receipt(id,"REJECTED",N64((long)ticket),0,"partial close below broker minimum volume; position unchanged");return;}
+ bool full=(volume-toClose)<minLot-1e-9;
+ trade.SetExpertMagicNumber(InpMagic);trade.SetDeviationInPoints(InpSlippagePoints);trade.SetTypeFillingBySymbol(sym);
+ long marginMode=AccountInfoInteger(ACCOUNT_MARGIN_MODE);bool ok=false;
+ if(full)ok=trade.PositionClose(ticket);
+ else if(marginMode==ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)ok=trade.PositionClosePartial(ticket,toClose);
+ else if(marginMode==ACCOUNT_MARGIN_MODE_RETAIL_NETTING){string note="SBM:"+tag+":PCT";ok=(ptype==POSITION_TYPE_BUY)?trade.Sell(toClose,sym,0.0,0.0,0.0,note):trade.Buy(toClose,sym,0.0,0.0,0.0,note);}
+ else{Receipt(id,"REJECTED",N64((long)ticket),0,"unsupported account margin mode");return;}
+ long rc=(long)trade.ResultRetcode();if(!ok){Receipt(id,"BROKER_REJECTED",N64((long)ticket),rc,trade.ResultRetcodeDescription());return;}
+ string detail=full?"closed 100% (remaining volume below broker minimum)":"closed "+DoubleToString(pct,0)+"% ("+DoubleToString(toClose,2)+" lots)";
+ Receipt(id,(rc==TRADE_RETCODE_DONE||rc==TRADE_RETCODE_DONE_PARTIAL)?"FILLED":"SUBMITTED",N64((long)trade.ResultDeal()),rc,detail+" "+trade.ResultRetcodeDescription());
+}
+// Management of an entry-zone LIMIT that has not filled yet.
+void HandlePendingManage(string id,string mode,string event,string tag,ulong order,double newSl,double t1,double t2,double t3,double value){
+ if(!OrderSelect(order)){Receipt(id,"ERROR",N64((long)order),0,"pending entry disappeared");return;}
+ if(mode=="dry_run"){Receipt(id,"PREVIEWED",N64((long)order),0,"pending entry management preview "+event);return;}if(mode!="demo_execute"){Receipt(id,"REJECTED","",0,"unknown execution mode");return;}if(!DemoGate(id))return;
+ trade.SetExpertMagicNumber(InpMagic);
+ if(event=="CLOSE"||event=="SL"){bool ok=trade.OrderDelete(order);long rc=(long)trade.ResultRetcode();if(ok){GlobalVariableDel(GVExpiry(tag));GlobalVariablesFlush();Receipt(id,"FILLED",N64((long)order),rc,"pending entry cancelled before fill");}else Receipt(id,"BROKER_REJECTED",N64((long)order),rc,"cancel "+trade.ResultRetcodeDescription());return;}
+ if(event!="SL_MOVE"&&event!="MODIFY"){Receipt(id,"REJECTED",N64((long)order),0,"entry LIMIT not filled yet; "+event+" applies after fill");return;}
+ if(!OrderSelect(order)){Receipt(id,"ERROR",N64((long)order),0,"pending entry disappeared");return;}
+ string sym=OrderGetString(ORDER_SYMBOL);double price=OrderGetDouble(ORDER_PRICE_OPEN),sl=OrderGetDouble(ORDER_SL),tp=OrderGetDouble(ORDER_TP);bool buy=(ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE)==ORDER_TYPE_BUY_LIMIT;
+ ENUM_ORDER_TYPE_TIME timeType=(ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME);datetime expiration=(datetime)OrderGetInteger(ORDER_TIME_EXPIRATION);int digits=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
+ double wantSl=NormalizeDouble(event=="SL_MOVE"?value:(newSl>0?newSl:sl),digits),wantTp=tp;
+ if(event=="MODIFY"){double closeLevel=EditedCloseLevel(tag,t1,t2,t3);if(closeLevel<=0){Receipt(id,"REJECTED",N64((long)order),0,"edited signal lacks the configured full-close target");return;}wantTp=NormalizeDouble(closeLevel,digits);}
+ if(!PendingStopsValid(sym,buy,price,wantSl,wantTp)){Receipt(id,"REJECTED",N64((long)order),0,"new SL/TP invalid for the pending entry; order unchanged");return;}
+ bool ok=trade.OrderModify(order,price,wantSl,wantTp,timeType,expiration);long rc=(long)trade.ResultRetcode();
+ if(ok&&(rc==TRADE_RETCODE_DONE||rc==TRADE_RETCODE_PLACED)){if(event=="MODIFY")SaveEditedLevels(tag,t1,t2,t3);Receipt(id,"FILLED",N64((long)order),rc,"pending entry SL "+DoubleToString(wantSl,digits)+" TP "+DoubleToString(wantTp,digits));return;}
+ Receipt(id,"BROKER_REJECTED",N64((long)order),rc,"modify pending "+trade.ResultRetcodeDescription());
+}
+
+void HandleOpen(string id,string mode,string side,string requested,string tag,string volumeMode,double volumeValue,double referencePrice,double sl,double tp1,double tp2,double tp3,long expiresMs,bool exactGoldSymbol,string commentDetail,double entryMin,double entryMax){
  if(expiresMs>0&&(long)TimeGMT()*1000>expiresMs){Receipt(id,"EXPIRED","",0,"command expired");return;}
  if(side!="BUY"&&side!="SELL"){Receipt(id,"REJECTED","",0,"invalid side");return;}
- ulong existing=0;string ps="";double pv=0,po=0,psl=0,ptp=0;if(FindPosition(tag,existing,ps,pv,po,psl,ptp)){Receipt(id,"DUPLICATE",N64((long)existing),0,"position already exists");return;}ulong oldDeal=0;if(HistoryHasTag(tag,oldDeal)){Receipt(id,"DUPLICATE",N64((long)oldDeal),0,"broker history already contains this signal");return;}string unresolved=ResolvePending(tag);if(unresolved!=""){Receipt(id,"ERROR","",0,"unresolved prior broker submission; automatic replay blocked");return;}
+ // Older bridges repeated the last target into empty slots; a repeated level is not a new target.
+ if(tp3>0&&(tp3==tp2||(tp2<=0&&tp3==tp1)))tp3=0;if(tp2>0&&tp2==tp1)tp2=0;
+ ulong existing=0;string ps="";double pv=0,po=0,psl=0,ptp=0;if(FindPosition(tag,existing,ps,pv,po,psl,ptp)){Receipt(id,"DUPLICATE",N64((long)existing),0,"position already exists");return;}ulong oldDeal=0;if(HistoryHasTag(tag,oldDeal)){Receipt(id,"DUPLICATE",N64((long)oldDeal),0,"broker history already contains this signal");return;}ulong liveOrder=0;if(FindOrder(tag,liveOrder)){Receipt(id,"DUPLICATE",N64((long)liveOrder),0,"entry-zone LIMIT already pending");return;}string unresolved=ResolvePending(tag);if(unresolved!=""){Receipt(id,"ERROR","",0,"unresolved prior broker submission; automatic replay blocked");return;}
  string sym="";
  if(exactGoldSymbol){
   if(BrokerGoldSymbolValid(requested))sym=requested;
  }else sym=ResolveSymbol(requested);
- if(sym==""){Receipt(id,"REJECTED","",0,exactGoldSymbol?"GOLD_BROKER_SYMBOL_INVALID: check the exact XAU/USD symbol in Market Watch":"symbol not found");return;}bool buy=(side=="BUY");MqlTick tick;if(!SymbolInfoTick(sym,tick)){Receipt(id,"REJECTED","",0,"no broker quote");return;}double current=buy?tick.ask:tick.bid;double targetLevels[3];targetLevels[0]=tp1;targetLevels[1]=tp2;targetLevels[2]=tp3;double previous=current;for(int targetIndex=0;targetIndex<3;targetIndex++){double target=targetLevels[targetIndex];if(target<=0)continue;if(buy?target<=previous:target>=previous){Receipt(id,"REJECTED","",0,"target order invalid or target crossed before entry");return;}previous=target;}if(referencePrice>0&&MathAbs(current-referencePrice)/referencePrice*100.0>InpMaxPriceDeviationPct){Receipt(id,"REJECTED","",0,"price deviation too large");return;}
+ if(sym==""){Receipt(id,"REJECTED","",0,exactGoldSymbol?"GOLD_BROKER_SYMBOL_INVALID: check the exact XAU/USD symbol in Market Watch":"symbol not found");return;}bool buy=(side=="BUY");MqlTick tick;if(!SymbolInfoTick(sym,tick)){Receipt(id,"REJECTED","",0,"no broker quote");return;}double current=buy?tick.ask:tick.bid;
+ // Re-validate at execution time: price must not already be past SL or any target.
+ if(sl>0&&(buy?current<=sl:current>=sl)){Receipt(id,"REJECTED","",0,"price already beyond SL before entry");return;}
+ double targetLevels[3];targetLevels[0]=tp1;targetLevels[1]=tp2;targetLevels[2]=tp3;double previous=current;for(int targetIndex=0;targetIndex<3;targetIndex++){double target=targetLevels[targetIndex];if(target<=0)continue;if(buy?target<=previous:target>=previous){Receipt(id,"REJECTED","",0,"target order invalid or target crossed before entry");return;}previous=target;}if(referencePrice>0&&MathAbs(current-referencePrice)/referencePrice*100.0>InpMaxPriceDeviationPct){Receipt(id,"REJECTED","",0,"price deviation too large");return;}
+ if(entryMin>0||entryMax>0){if(entryMin<=0||entryMax<=entryMin||(buy?(sl>=entryMin||tp1<=entryMax):(sl<=entryMax||tp1>=entryMin))){Receipt(id,"REJECTED","",0,"entry zone geometry invalid");return;}}
+ double limitPrice=0;string zoneReason="";int plan=EntryZonePlan(sym,buy,current,entryMin,entryMax,limitPrice,zoneReason);if(plan<0){Receipt(id,"REJECTED","",0,zoneReason);return;}
  long marginMode=AccountInfoInteger(ACCOUNT_MARGIN_MODE);
  if((marginMode==ACCOUNT_MARGIN_MODE_RETAIL_NETTING||marginMode==ACCOUNT_MARGIN_MODE_EXCHANGE)&&HasAnyPositionOnSymbol(sym)){Receipt(id,"REJECTED","",0,"netting account already has a position on this symbol; merge risk blocked");return;}
- double lots=(volumeMode=="RISK_PERCENT")?LotsForRisk(sym,buy,sl,volumeValue):NormalizeVolume(sym,volumeValue);if(lots<=0){Receipt(id,"REJECTED","",0,"position size invalid or below broker minimum");return;}double finalTp=PolicyClosePrice(tp1,tp2,tp3);if(finalTp<=0){Receipt(id,"REJECTED","",0,"configured full-close target is missing");return;}if(!StopsValid(sym,buy,sl,finalTp)){Receipt(id,"REJECTED","",0,"SL/TP/spread validation failed");return;}
- if(mode=="dry_run"){Receipt(id,"PREVIEWED","",0,"preview accepted by MT5");return;}if(mode!="demo_execute"){Receipt(id,"REJECTED","",0,"unknown execution mode");return;}if(!DemoGate(id))return;if(CountMyPositions()>=InpMaxOpenTrades){Receipt(id,"REJECTED","",0,"max open trades reached");return;}
- SavePositionPolicy(tag,tp1,tp2,tp3,lots);if(!RegisterPending(tag,id)){Receipt(id,"ERROR","",0,"persistent pending-command ledger is full");return;}trade.SetExpertMagicNumber(InpMagic);trade.SetDeviationInPoints(InpSlippagePoints);trade.SetTypeFillingBySymbol(sym);string note=OrderNote(tag,commentDetail);bool ok=buy?trade.Buy(lots,sym,0.0,sl,finalTp,note):trade.Sell(lots,sym,0.0,sl,finalTp,note);long rc=(long)trade.ResultRetcode();if(!ok){Receipt(id,"BROKER_REJECTED","",rc,trade.ResultRetcodeDescription());return;}GlobalVariableSet(GVVol(tag),lots);FlushTradeIdentity();
+ double lots=(volumeMode=="RISK_PERCENT")?(plan==1?LotsForRiskAt(sym,limitPrice,sl,volumeValue):LotsForRisk(sym,buy,sl,volumeValue)):NormalizeVolume(sym,volumeValue);if(lots<=0){Receipt(id,"REJECTED","",0,"position size invalid or below broker minimum");return;}double finalTp=PolicyClosePrice(tp1,tp2,tp3);if(finalTp<=0){Receipt(id,"REJECTED","",0,"configured full-close target is missing");return;}if(plan==1?!PendingStopsValid(sym,buy,limitPrice,sl,finalTp):!StopsValid(sym,buy,sl,finalTp)){Receipt(id,"REJECTED","",0,"SL/TP/spread validation failed");return;}
+ if(mode=="dry_run"){Receipt(id,"PREVIEWED","",0,plan==1?"preview accepted: zone LIMIT "+DoubleToString(limitPrice,(int)SymbolInfoInteger(sym,SYMBOL_DIGITS)):"preview accepted by MT5");return;}if(mode!="demo_execute"){Receipt(id,"REJECTED","",0,"unknown execution mode");return;}if(!DemoGate(id))return;if(CountMyPositions()+CountMyOrders()>=InpMaxOpenTrades){Receipt(id,"REJECTED","",0,"max open trades reached");return;}
+ SavePositionPolicy(tag,tp1,tp2,tp3,lots);if(!RegisterPending(tag,id)){Receipt(id,"ERROR","",0,"persistent pending-command ledger is full");return;}trade.SetExpertMagicNumber(InpMagic);trade.SetDeviationInPoints(InpSlippagePoints);trade.SetTypeFillingBySymbol(sym);string note=OrderNote(tag,commentDetail);
+ if(plan==1){PlaceZoneLimit(id,tag,sym,buy,lots,limitPrice,sl,finalTp,note);return;}
+ bool ok=buy?trade.Buy(lots,sym,0.0,sl,finalTp,note):trade.Sell(lots,sym,0.0,sl,finalTp,note);long rc=(long)trade.ResultRetcode();if(!ok){Receipt(id,"BROKER_REJECTED","",rc,trade.ResultRetcodeDescription());return;}GlobalVariableSet(GVVol(tag),lots);FlushTradeIdentity();
  RememberPositionFromDeal(tag,trade.ResultDeal());
  ulong openedTicket=0;string openedSym="";double openedVol=0,openedPrice=0,openedSl=0,openedTp=0;if(FindPosition(tag,openedTicket,openedSym,openedVol,openedPrice,openedSl,openedTp))RememberPositionIdentity(tag,openedTicket);
  Receipt(id,"SUBMITTED",N64((long)trade.ResultOrder()),rc,trade.ResultRetcodeDescription());
 }
 
-void HandleManage(string id,string mode,string event,string tag){
- ulong ticket=0;string sym="";double current=0,open=0,sl=0,tp=0;if(!FindPosition(tag,ticket,sym,current,open,sl,tp)){ulong d=0;if(HistoryHasTag(tag,d)){Receipt(id,"DUPLICATE",N64((long)d),0,"position already closed or action already completed");return;}Receipt(id,"REJECTED","",0,"matching SignalBridge position not found");return;}
+void HandleManage(string id,string mode,string event,string tag,double newSl,double newTp1,double newTp2,double newTp3,double value){
+ if(newTp3>0&&(newTp3==newTp2||(newTp2<=0&&newTp3==newTp1)))newTp3=0;if(newTp2>0&&newTp2==newTp1)newTp2=0;
+ ulong ticket=0;string sym="";double current=0,open=0,sl=0,tp=0;if(!FindPosition(tag,ticket,sym,current,open,sl,tp)){ulong pendingOrder=0;if(FindOrder(tag,pendingOrder)){HandlePendingManage(id,mode,event,tag,pendingOrder,newSl,newTp1,newTp2,newTp3,value);return;}ulong d=0;if(HistoryHasTag(tag,d)){Receipt(id,"DUPLICATE",N64((long)d),0,"position already closed or action already completed");return;}Receipt(id,"REJECTED","",0,"matching SignalBridge position not found");return;}
  if(mode=="dry_run"){Receipt(id,"PREVIEWED",N64((long)ticket),0,"management preview "+event);return;}if(mode!="demo_execute"){Receipt(id,"REJECTED","",0,"unknown execution mode");return;}if(!DemoGate(id))return;
+ if(event=="BE"){ManageBreakEven(id,tag,ticket);return;}
+ if(event=="SL_MOVE"){if(value<=0){Receipt(id,"REJECTED",N64((long)ticket),0,"new SL missing");return;}ManageStops(id,tag,ticket,value,false,0,0,0);return;}
+ if(event=="MODIFY"){ManageStops(id,tag,ticket,newSl,true,newTp1,newTp2,newTp3);return;}
+ if(event=="CLOSE_PCT"){ManageClosePercent(id,tag,ticket,value);return;}
  if((event=="TP1"||event=="TP2"||event=="TP3")&&GlobalVariableCheck(PK(tag,"vol"))){int index=(int)StringToInteger(StringSubstr(event,2))-1;MqlTick q;if(!SymbolInfoTick(sym,q)){Receipt(id,"REJECTED","",0,"no target quote");return;}bool buy=(ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY;double level=GlobalVariableGet(PK(tag,"t"+IntegerToString(index)));if(level<=0||(buy?q.bid<level:q.ask>level)){Receipt(id,"REJECTED","",0,"target price not reached");return;}ApplyPositionTarget(tag,ticket,index);bool done=GlobalVariableCheck(PK(tag,"s"+IntegerToString(index)))&&GlobalVariableGet(PK(tag,"s"+IntegerToString(index)))==2;Receipt(id,done?"FILLED":"REJECTED",N64((long)ticket),0,done?"saved target policy confirmed":"target action not confirmed; local engine will retry");return;}
  trade.SetExpertMagicNumber(InpMagic);trade.SetDeviationInPoints(InpSlippagePoints);trade.SetTypeFillingBySymbol(sym);
  if(event=="TP3"||event=="SL"||event=="CLOSE"){
@@ -713,7 +853,8 @@ void HandleCommand(string &parts[]){
  if(action=="OPEN"){CountSignal(id);g_srcN[SourceKey(g_lastSource)]++;}RiskCheck();if(g_riskHit){Receipt(id,"REJECTED","",0,"DAILY_DRAWDOWN_HIT: manual reset required");return;}
  if(action=="TEST"){HandleTimedTest(id,mode,side,requested,tag,volumeValue,expiresMs,ArraySize(parts)>18?parts[18]:"",ArraySize(parts)>19?parts[19]:"",ArraySize(parts)>20?parts[20]:"");return;}
  if(TimedTestActive()){Receipt(id,"REJECTED","",0,"connection test recovery in progress");return;}
- if(action=="OPEN"){HandleOpen(id,mode,side,requested,tag,volumeMode,volumeValue,referencePrice,sl,tp1,tp2,tp3,expiresMs,ArraySize(parts)>26&&parts[26]=="EXACT_SYMBOL",ArraySize(parts)>27?parts[27]:"");return;}if(action=="MANAGE"){HandleManage(id,mode,event,tag);return;}Receipt(id,"REJECTED","",0,"unsupported command action");
+ double entryMin=ArraySize(parts)>29?StringToDouble(parts[28]):0,entryMax=ArraySize(parts)>29?StringToDouble(parts[29]):0,manageValue=ArraySize(parts)>30?StringToDouble(parts[30]):0;
+ if(action=="OPEN"){HandleOpen(id,mode,side,requested,tag,volumeMode,volumeValue,referencePrice,sl,tp1,tp2,tp3,expiresMs,ArraySize(parts)>26&&parts[26]=="EXACT_SYMBOL",ArraySize(parts)>27?parts[27]:"",entryMin,entryMax);return;}if(action=="MANAGE"){HandleManage(id,mode,event,tag,sl,tp1,tp2,tp3,manageValue);return;}Receipt(id,"REJECTED","",0,"unsupported command action");
 }
 void ProcessLine(string line){
  string p[];ushort sep=StringGetCharacter("|",0);int n=StringSplit(line,sep,p);if(n<=0)return;
@@ -1325,7 +1466,7 @@ void OnTimer(){
  if(TimedTestActive()){if(GetTickCount64()-g_lastUiUpdate>=(ulong)UiRefresh()){g_lastUiUpdate=GetTickCount64();RenderPanel();}return;}
  EnsureCloud();PumpCloud();
  if(g_licenseActive&&!LicenseReady()){g_licenseActive=false;g_connStage="LICENSE EXPIRED / RECHECK REQUIRED";}
- ulong now=GetTickCount64();if(CloudConnected()&&now-g_lastHb>=HEARTBEAT_INTERVAL_MS)SendHeartbeat();if(CloudConnected())SendDealBatch();if(g_testId!=""&&LicenseReady()&&now-g_lastTestStatus>=5000){g_lastTestStatus=now;SendTestStatus();}if(LicenseReady()&&now-g_lastTargetFlush>=5000){g_lastTargetFlush=now;FlushTargetEvents();}if(CloudConnected()&&now-g_lastPing>10000){g_lastPing=now;g_pingStarted=now;SendLine("PING|"+N64((long)now));}if(CloudConnected()&&now-g_lastReconcile>2000){g_lastReconcile=now;RecoverClosedTargets();FlushReceipts();if(HasPending())ReconcilePending();}if(now-g_lastUiUpdate>=(ulong)UiRefresh()){g_lastUiUpdate=now;RenderPanel();}}
+ ulong now=GetTickCount64();if(CloudConnected()&&now-g_lastHb>=HEARTBEAT_INTERVAL_MS)SendHeartbeat();if(CloudConnected())SendDealBatch();if(g_testId!=""&&LicenseReady()&&now-g_lastTestStatus>=5000){g_lastTestStatus=now;SendTestStatus();}if(LicenseReady()&&now-g_lastTargetFlush>=5000){g_lastTargetFlush=now;FlushTargetEvents();}if(CloudConnected()&&now-g_lastPing>10000){g_lastPing=now;g_pingStarted=now;SendLine("PING|"+N64((long)now));}if(now-g_lastLimitSweep>2000){g_lastLimitSweep=now;SweepExpiredLimits();}if(CloudConnected()&&now-g_lastReconcile>2000){g_lastReconcile=now;RecoverClosedTargets();FlushReceipts();if(HasPending())ReconcilePending();}if(now-g_lastUiUpdate>=(ulong)UiRefresh()){g_lastUiUpdate=now;RenderPanel();}}
 void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &request,const MqlTradeResult &result){
  if(trans.type==TRADE_TRANSACTION_DEAL_ADD&&trans.deal>0&&HistoryDealSelect(trans.deal)&&HistoryDealGetInteger(trans.deal,DEAL_REASON)==DEAL_REASON_TP){long pid=HistoryDealGetInteger(trans.deal,DEAL_POSITION_ID);for(int i=GlobalVariablesTotal()-1;i>=0;i--){string k=GlobalVariableName(i);if(StringFind(k,"SBP_")!=0||(long)GlobalVariableGet(k)!=pid)continue;string tag=StringSubstr(k,4);if(!GlobalVariableCheck(PK(tag,"vol")))continue;int closeIndex=-1;for(int j=0;j<3;j++)if((int)GlobalVariableGet(PK(tag,"a"+IntegerToString(j)))==2){closeIndex=j;break;}for(int j=0;j<=closeIndex;j++){if(GlobalVariableGet(PK(tag,"t"+IntegerToString(j)))>0)PolicyHit(tag,j);if(j==closeIndex&&!HasPositionIdentifier(pid)){GlobalVariableSet(PK(tag,"s"+IntegerToString(j)),2);QueueTargetEvent(tag,j,2);}}}}
 

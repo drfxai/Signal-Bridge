@@ -12,7 +12,9 @@ test('approved exit policy defaults and invalid profiles fail closed',()=>{
 test('common text, multilingual numbers and explicit JSON adapt without guessing stop or target',()=>{
  const messages=['BUY GOLD\nSL: 2300\nTP1: 2350\nTP2: 2360','خرید طلا\nحد ضرر: ۲۳۰۰\nهدف 1: ۲۳۵۰\nهدف 2: ۲۳۶۰',JSON.stringify({action:'buy',symbol:'GOLD',sl:2300,tp:[2350,2360]})];
  for(const text of messages){const r=parseSignalMessage(text,Date.now(),{defaultLots:0.01});assert.equal(r.ok,true,JSON.stringify(r));assert.equal(r.signal.symbol,'XAUUSD');assert.equal(r.signal.order.volume.value,0.01);assert.deepEqual(r.signal.order.take_profits,[2350,2360]);}
- for(const text of ['BUY GOLD TP1: 2350 TP2: 2360','BUY GOLD ENTRY: 2300-2305 SL: 2290 TP1: 2340','BUY LIMIT GOLD SL: 2300 TP1: 2350','BUY SELL GOLD SL: 2300 TP1: 2350'])assert.equal(parseSignalMessage(text,Date.now(),{defaultLots:0.01}).ok,false);
+ for(const text of ['BUY GOLD TP1: 2350 TP2: 2360','BUY GOLD ENTRY: 2300-2400 SL: 2290 TP1: 2405','BUY GOLD ENTRY: 2300-2305 SL: 2302 TP1: 2340','BUY LIMIT GOLD SL: 2300 TP1: 2350','BUY SELL GOLD SL: 2300 TP1: 2350'])assert.equal(parseSignalMessage(text,Date.now(),{defaultLots:0.01}).ok,false);
+ // A valid entry zone is now carried to MT5 as entry_range instead of being rejected.
+ assert.deepEqual(parseSignalMessage('BUY GOLD ENTRY: 2300-2305 SL: 2290 TP1: 2340',Date.now(),{defaultLots:0.01}).signal.order.entry_range,{min:2300,max:2305});
  assert.equal(parseSignalMessage('BUY GOLD\nSL: 2300\nTP: 2350 / 2360',Date.now(),{defaultLots:0.01}).ok,true);
 });
 test('reply management recognition is explicit and never invents a position reference',()=>{

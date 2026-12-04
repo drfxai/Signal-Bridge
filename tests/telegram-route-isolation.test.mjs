@@ -33,12 +33,15 @@ test('two independent EA routes cannot inherit another account or agent executio
  }finally{db.close();}
 });
 
-test('forwarded old trade and ambiguous entry range are reviewed, never executed automatically',()=>{
+test('forwarded old trade and invalid entry ranges are reviewed, never executed automatically',()=>{
  const now=Date.now();
- const newDate=Math.floor(now/1000),oldDate=newDate-300;
+ const newDate=Math.floor(now/1000),oldDate=newDate-900;
  assert.equal(telegramMessageFresh({date:newDate,forward_origin:{date:oldDate}},now),false);
- assert.equal(telegramMessageFresh({date:newDate,forward_origin:{date:newDate}},now),true);
- const ambiguous=parseSignalMessage('GOLD BUY ENTRY 4075-4079 SL 4065 TP1 4085 TP2 4090 TP3 4100',now,{defaultLots:0.01});
- assert.equal(ambiguous.ok,false);
- assert.equal(ambiguous.reason,'ENTRY_RANGE_REQUIRES_REVIEW');
+ assert.equal(telegramMessageFresh({date:newDate,forward_origin:{date:newDate-120}},now),true);
+ const zone=parseSignalMessage('GOLD BUY ENTRY 4075-4079 SL 4065 TP1 4085 TP2 4090 TP3 4100',now,{defaultLots:0.01});
+ assert.equal(zone.ok,true);
+ assert.deepEqual(zone.signal.order.entry_range,{min:4075,max:4079});
+ assert.equal(parseSignalMessage('GOLD BUY ENTRY 4075-4079 SL 4077 TP1 4085',now,{defaultLots:0.01}).reason,'INVALID_PRICE_GEOMETRY');
+ assert.equal(parseSignalMessage('GOLD BUY ENTRY 4075-4079 SL 4065 TP1 4078',now,{defaultLots:0.01}).reason,'INVALID_PRICE_GEOMETRY');
+ assert.equal(parseSignalMessage('GOLD BUY ENTRY 3000-4079 SL 2990 TP1 4085',now,{defaultLots:0.01}).reason,'ENTRY_RANGE_TOO_WIDE');
 });

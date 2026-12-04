@@ -13,6 +13,9 @@
   },
   "keep_vars": true,
   "keep_names": false,
+  // Workers AI (free tier) reads chart-image signals that arrive without a usable caption.
+  // Model override: TELEGRAM_OCR_MODEL var. Disable caption/image cross-check: TELEGRAM_IMAGE_CROSSCHECK="off".
+  "ai": {"binding": "AI"},
   "assets": {
     "directory": "./public",
     "binding": "ASSETS"

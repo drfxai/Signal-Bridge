@@ -25,6 +25,8 @@ Pairing is explicit. A chat/channel cannot silently claim an execution route.
 
 Supported deterministic parser languages currently include English, Persian and Arabic for the documented signal format.
 
+Recognized layouts include emoji/RTL posts (`🥇 XAUUSD — SELL`, `📍 Entry: 3639 – 3649`), unlabelled zones (`SELL GOLD 3640-3650`), `Buy now @ price`, pipe/slash/comma target lists, one-target-per-line lists, `TP1..TP3` / `TP 1` / `Target 1` / `هدف اول` / `الهدف الأول`, `SL` / `Stop` / `S/L` / `حد ضرر` / `استاپ` / `وقف الخسارة`, Persian and Arabic digits, and provider timestamp lines. Chart photos are read via Workers AI when no usable caption exists. See [Integration Contract](API_CONTRACT.md#telegram-signals) for freshness, image, reply-management and edit rules; the table-driven cases live in `tests/telegram-signal-formats.test.mjs`.
+
 ## Telegram Web App
 
 The Telegram Web App is the mobile-first control surface for:

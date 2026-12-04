@@ -18,5 +18,12 @@ test('ambiguous prose, malformed JSON, stale JSON and missing stops never become
 test('Telegram timestamps and original forwarded timestamps prevent revived signals',()=>{
  const date=Math.floor(now/1000);
  assert.equal(telegramMessageFresh({date},now),true);
- for(const msg of [{},{date:0},{date:date-70},{date:date+60},{date,forward_origin:{date:date-100}},{date:'123'}])assert.equal(telegramMessageFresh(msg,now),false);
+ // Default window is 10 minutes; forwarded copies are judged by their original post time too.
+ assert.equal(telegramMessageFresh({date:date-70},now),true);
+ assert.equal(telegramMessageFresh({date,forward_origin:{date:date-100}},now),true);
+ for(const msg of [{},{date:0},{date:date-700},{date:date+60},{date,forward_origin:{date:date-700}},{date,forward_origin:{date:'1'}},{date:'123'}])assert.equal(telegramMessageFresh(msg,now),false);
+ // A per-member window is clamped to 60..1800 seconds.
+ assert.equal(telegramMessageFresh({date:date-70},now,60),false);
+ assert.equal(telegramMessageFresh({date:date-1700},now,99999),true);
+ assert.equal(telegramMessageFresh({date:date-1900},now,99999),false);
 });

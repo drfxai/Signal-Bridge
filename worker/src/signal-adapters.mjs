@@ -1,5 +1,5 @@
 import {signalMetadata} from './signal-metadata.mjs';
-import {parseTelegramTrade} from './telegram-parser.mjs';
+import {parseTelegramTrade,normalizeSignalText} from './telegram-parser.mjs';
 import {parseGodModeAlert} from './godmode-parser.mjs';
 import {validateTradingView} from './validate.mjs';
 // Explicit formats only. Unknown indicator prose is never guessed into an order.
@@ -21,9 +21,41 @@ export function parseSignalMessage(text,now=Date.now(),options={}){
  if(parsed.ok&&Object.keys(metadata).length)parsed.signal.metadata=metadata;
  return parsed;
 }
-export function telegramMessageFresh(msg,now=Date.now()){
- const times=[msg?.date,msg?.forward_origin?.date].filter(x=>x!==undefined);
- return times.length>0&&times.every(t=>Number.isInteger(t)&&t>0&&t*1000<=now+30000&&now-t*1000<60000);
+// Forwarded and slightly delayed signals: both the delivery time (msg.date) and,
+// when present, the original post time (forward_origin.date) must sit inside a
+// configurable window. Execution is re-validated by the EA against live price.
+export const SIGNAL_FRESHNESS_DEFAULT_SECONDS=600;
+export const SIGNAL_FRESHNESS_MIN_SECONDS=60;
+export const SIGNAL_FRESHNESS_MAX_SECONDS=1800;
+export function freshnessWindowSeconds(value){
+ const n=Number(value);
+ if(value===null||value===undefined||value===''||!Number.isInteger(n)||n<=0)return SIGNAL_FRESHNESS_DEFAULT_SECONDS;
+ return Math.min(SIGNAL_FRESHNESS_MAX_SECONDS,Math.max(SIGNAL_FRESHNESS_MIN_SECONDS,n));
+}
+export function telegramMessageFresh(msg,now=Date.now(),windowSeconds=SIGNAL_FRESHNESS_DEFAULT_SECONDS){
+ const windowMs=freshnessWindowSeconds(windowSeconds)*1000;
+ const valid=t=>Number.isInteger(t)&&t>0&&t*1000<=now+30000&&now-t*1000<windowMs;
+ if(!valid(msg?.date))return false;
+ const origin=msg?.forward_origin?.date??msg?.forward_date;
+ if(origin!==undefined&&(!valid(origin)||origin>msg.date+30))return false;
+ return true;
 }
 
-export function parseManagement(text){const raw=String(text||'').normalize('NFKC').trim();if(raw.length>300)return null;const m=raw.match(/^(?:TP\s*([123])\s*(?:HIT|REACHED|DONE)?|(?:STOP\s*LOSS|SL)\s*(?:HIT|REACHED)?|CLOSE(?:\s+(?:ALL|POSITION))?|بستن|استاپ\s*خورد)\s*[.!✅]*$/i);if(!m)return null;return m[1]?'TP'+m[1]:/^(?:SL|STOP|استاپ)/i.test(raw)?'SL':'CLOSE';}
+const MGMT_MAX=300;
+const PRICE='([0-9]+(?:\\.[0-9]+)?)';
+// Reply-based management. Every pattern is anchored to the whole message so a
+// sentence that merely mentions "close" never manages a trade.
+export function parseManagementCommand(text){
+ const raw=normalizeSignalText(text).replace(/[.!✅✔️]+$/u,'').replace(/\s+/g,' ').trim();
+ if(!raw||raw.length>MGMT_MAX)return null;
+ let m;
+ if((m=raw.match(/^(?:TP\s*([123])|TARGET\s*([123])|هدف\s*([123]))\s*(?:HIT|REACHED|DONE|SMASHED|خورد|زد|تحقق)?$/i)))return {event:'TP'+(m[1]||m[2]||m[3])};
+ if(/^(?:(?:STOP\s*LOSS|SL)\s*(?:HIT|REACHED)?|استاپ\s*خورد|حد\s*ضرر\s*خورد)$/i.test(raw))return {event:'SL'};
+ if(/^(?:CLOSE(?:\s+(?:ALL|POSITION|TRADE|NOW|FULL))?|CLOSE\s+100\s*%|بستن|ببند|ببندید|کلوز|اغلق|إغلاق)$/i.test(raw))return {event:'CLOSE'};
+ if(/^(?:(?:MOVE\s+)?(?:SL|STOP(?:\s*LOSS)?)\s+(?:TO\s+)?(?:BE|B\/E|BREAK\s*-?\s*EVEN|ENTRY|ENTRY\s+PRICE)|BREAK\s*-?\s*EVEN|BE|RISK\s*-?\s*FREE|SET\s+RISK\s*-?\s*FREE|ریسک\s*فری|ریسکفری|سربسر|سر\s*به\s*سر|استاپ\s*(?:روی|به)\s*(?:نقطه\s*)?ورود)$/i.test(raw))return {event:'BE'};
+ if((m=raw.match(/^(?:CLOSE|TAKE|SECURE)\s+(?:HALF|50\s*%)(?:\s+(?:POSITION|PROFIT|PROFITS|NOW))?$|^(?:نصف|نیمی)\s*(?:از\s*)?(?:حجم\s*)?(?:را\s*)?(?:ببند|ببندید|سیو)$|^سیو\s*سود\s*50\s*%?$/i)))return {event:'CLOSE_PCT',value:50};
+ if((m=raw.match(/^(?:CLOSE|TAKE|SECURE)\s+([0-9]{1,3})\s*%(?:\s+(?:POSITION|PROFIT|PROFITS|NOW))?$|^([0-9]{1,3})\s*%\s*(?:را\s*)?(?:ببند|ببندید|سیو)$|^سیو\s*سود\s*([0-9]{1,3})\s*%?$/i))){const pct=Number(m[1]||m[2]||m[3]);if(pct===100)return {event:'CLOSE'};if(pct>=1&&pct<=99)return {event:'CLOSE_PCT',value:pct};return null;}
+ if((m=raw.match(new RegExp('^(?:(?:MOVE|SET|NEW|CHANGE)\\s+)?(?:SL|STOP(?:\\s*LOSS)?)\\s*(?:TO|AT|@|:|=|-)?\\s*'+PRICE+'$|^(?:حد\\s*ضرر|استاپ)\\s*(?:جدید)?\\s*(?:به|روی|:)?\\s*'+PRICE+'$','i')))){const value=Number(m[1]||m[2]);return value>0?{event:'SL_MOVE',value}:null;}
+ return null;
+}
+export function parseManagement(text){return parseManagementCommand(text)?.event??null;}
