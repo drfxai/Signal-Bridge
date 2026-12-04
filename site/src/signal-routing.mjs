@@ -1,10 +1,11 @@
 import {BOT_WORKSPACE_WIDGET_HTML,noticeView,widgetViewData} from './telegram-workspace.mjs';
 import {signalWidgetHtml,signalHistoryWidgetData} from './telegram-signal-widget.mjs';
 import {parseSignalMessage,telegramMessageFresh,parseManagementCommand,freshnessWindowSeconds} from '../../worker/src/signal-adapters.mjs';
-import {telegramImageRef,readTelegramImageText,signalDifferences} from './telegram-image-signal.mjs';
+import {telegramImageRef,readTelegramImageText,signalDifferences,crossCheckTimeoutMs,IMAGE_OCR_TIMEOUT_MS} from './telegram-image-signal.mjs';
 import {confirmWindowSeconds,mismatchConfirmEnabled,parseConfirmCallback,statedRiskReward,captionSide,riskRewardCheck,signalFieldDifferences,confirmationMessage,confirmationKeyboard,confirmStrings} from './signal-confirmation.mjs';
 import {describeSignal,rejectionText,sourceLine} from './signal-feedback.mjs';
 import {createAndDispatch} from '../../worker/src/command.mjs';
+import {executionSettingsFromRow} from '../../worker/src/member-policy.mjs';
 export function telegramSignalText(signal,id){const o=signal.order||{};return ['DrFX SignalBridge',signal.side+' '+signal.symbol,'LOT: '+(o.volume?.value??''),...(o.reference_price?['ENTRY: '+o.reference_price]:[]),'SL: '+o.stop_loss,...(o.take_profits||[]).map((v,i)=>'TP'+(i+1)+': '+v),'Signal ID: '+id,'Source: TradingView'].join('\n');}
 export async function relayTradingView(req,env){
  const token=(req.headers.get('authorization')||'').replace(/^Bearer /,'');if(!/^[A-Za-z0-9_-]{43}$/.test(token))return Response.json({error:'UNAUTHORIZED'},{status:401});
@@ -34,9 +35,15 @@ async function priorOpenCommand(env,userId,ref){return env.DB.prepare("SELECT pa
 // Ordinary execution remains DEMO-gated in MT5, with the existing dry-run switch respected.
 // Never borrow execution settings from another agent belonging to the same member.
 // A missing agent-matched route fails closed to dry_run, even when a different EA uses demo_execute.
+// Rows read with ROUTE_MODE_SQL / m.* already carry the agent-matched route mode and the
+// member's exit policy, so delivery needs no extra lookups. The same SQL decides the mode.
+const ROUTE_MODE_SQL="(SELECT ic.delivery_mode FROM ingress_connections ic WHERE ic.tenant_id=m.user_id AND ic.agent_id=sl.agent_id AND ic.provider='tradingview' AND ic.status='active' ORDER BY ic.created_at DESC,ic.id DESC LIMIT 1) AS route_delivery_mode";
 async function dispatchToMember(env,row,signal,sourceRef){
- const route=await env.DB.prepare("SELECT delivery_mode FROM ingress_connections WHERE tenant_id=? AND agent_id=? AND provider='tradingview' AND status='active' ORDER BY created_at DESC,id DESC LIMIT 1").bind(row.user_id,row.agent_id).first();
- return createAndDispatch(env,{tenantId:row.user_id,agentId:row.agent_id,sourceType:'telegram',sourceRef,signal,mode:route?.delivery_mode||'dry_run'});
+ let mode;
+ if(Object.prototype.hasOwnProperty.call(row,'route_delivery_mode'))mode=row.route_delivery_mode||'dry_run';
+ else{const route=await env.DB.prepare("SELECT delivery_mode FROM ingress_connections WHERE tenant_id=? AND agent_id=? AND provider='tradingview' AND status='active' ORDER BY created_at DESC,id DESC LIMIT 1").bind(row.user_id,row.agent_id).first();mode=route?.delivery_mode||'dry_run';}
+ const settings=typeof row.policy_json==='string'?executionSettingsFromRow(row):null;
+ return createAndDispatch(env,{tenantId:row.user_id,agentId:row.agent_id,sourceType:'telegram',sourceRef,signal,mode,settings});
 }
 async function telegramApi(env,method,body){
  try{const r=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(8000)});return await r.json();}
@@ -51,14 +58,21 @@ function imageConfidenceIssues(signal,captionText){
  if(rr&&!rr.ok)issues.push({type:'rr',stated:rr.stated,actual:rr.actual});
  return issues;
 }
-export async function routeTelegramSignal(update,env){
+// Runs non-critical work (member feedback, review-queue rows) without holding the webhook
+// response when the runtime offers ctx.waitUntil; otherwise it is awaited as before.
+// Only ever called after any trade dispatch of the same row has completed.
+function deferrer(ctx){
+ return fn=>{const p=Promise.resolve().then(fn).catch(e=>console.warn('Signal follow-up failed: '+String(e?.message||e).slice(0,80)));if(ctx?.waitUntil){ctx.waitUntil(p);return Promise.resolve();}return p;};
+}
+export async function routeTelegramSignal(update,env,ctx){
+ const later=deferrer(ctx);
  const edited=!!(update.edited_message||update.edited_channel_post);
  const original=update.message||update.channel_post||update.edited_message||update.edited_channel_post;
  const imageRef=original?telegramImageRef(original):null;
  const msg=original?{...original,text:original.text||original.caption||''}:null;
  if(!msg||(!msg.text&&!imageRef)||msg.text.startsWith('/')||msg.from?.is_bot||msg.text.startsWith('DrFX SignalBridge\n'))return null;
  const chatId=String(msg.chat?.id||'');if(!chatId)return null;
- let localeRow;const locale=async()=>{if(localeRow===undefined)localeRow=msg.chat?.type==='private'?await env.DB.prepare('SELECT language_code FROM site_bot_preferences WHERE telegram_id=?').bind(chatId).first().catch(()=>null):null;return localeRow?.language_code||msg.from?.language_code||'en';};
+ let localeRow;const locale=async()=>{if(localeRow===undefined)localeRow=msg.chat?.type==='private'?env.DB.prepare('SELECT language_code FROM site_bot_preferences WHERE telegram_id=?').bind(chatId).first().catch(()=>null):null;return (await localeRow)?.language_code||msg.from?.language_code||'en';};
  async function feedback(text,signal=null){
   if(msg.chat?.type!=='private'||!env.TELEGRAM_BOT_TOKEN)return;
   try{
@@ -75,45 +89,52 @@ export async function routeTelegramSignal(update,env){
  const privateChat=msg.chat?.type==='private';
  if(privateChat&&String(msg.from?.id||'')!==chatId)return Response.json({ok:true,ignored:'PRIVATE_SENDER_MISMATCH'});
  const ownership=privateChat?'u.telegram_id=?':'m.telegram_chat_id=?';
- const rows=await env.DB.prepare('SELECT m.*,sl.agent_id,u.telegram_id AS owner_telegram_id FROM member_signal_settings m JOIN site_users u ON u.id=m.user_id JOIN site_licenses sl ON sl.user_id=u.id WHERE '+ownership+" AND m.telegram_verified=1 AND m.telegram_to_mt5=1 AND u.status='active'").bind(chatId).all();if(!rows.results?.length){if(msg.chat?.type==='private'&&(imageRef||/BUY|SELL|GOLD|XAU|خرید|فروش|طلا/i.test(msg.text))){await feedback('Telegram → MT5 is not enabled for your account. Open Mini App → Setup → Account & advanced options → Signal routing; verify your Telegram channel and enable Telegram → MT5. Then forward a fresh signal here.');return Response.json({ok:true,ignored:'ROUTE_NOT_CONFIGURED'});}return null;}
+ const rows=await env.DB.prepare('SELECT m.*,sl.agent_id,u.telegram_id AS owner_telegram_id,'+ROUTE_MODE_SQL+' FROM member_signal_settings m JOIN site_users u ON u.id=m.user_id JOIN site_licenses sl ON sl.user_id=u.id WHERE '+ownership+" AND m.telegram_verified=1 AND m.telegram_to_mt5=1 AND u.status='active'").bind(chatId).all();if(!rows.results?.length){if(msg.chat?.type==='private'&&(imageRef||/BUY|SELL|GOLD|XAU|خرید|فروش|طلا/i.test(msg.text))){await later(()=>feedback('Telegram → MT5 is not enabled for your account. Open Mini App → Setup → Account & advanced options → Signal routing; verify your Telegram channel and enable Telegram → MT5. Then forward a fresh signal here.'));return Response.json({ok:true,ignored:'ROUTE_NOT_CONFIGURED'});}return null;}
 
  // The picture is read at most once per update, and only for an authorized route.
- let ocr;const imageText=()=>ocr||(ocr=readTelegramImageText(env,imageRef));
+ // A cross-check of a complete caption runs on a tighter budget than a chart-only reading;
+ // on timeout the caption (authoritative) is used exactly as when vision is unavailable.
+ let ocr;const imageText=(timeoutMs=IMAGE_OCR_TIMEOUT_MS)=>ocr||(ocr=readTelegramImageText(env,imageRef,{timeoutMs}));
  const now=Date.now();
- for(const row of rows.results){
+ // Each member route is independent (own user, agent and command row), so a channel
+ // signal reaches every subscribed EA in parallel instead of one member after another.
+ const handleRow=async row=>{
   const windowSeconds=freshnessWindowSeconds(row.signal_max_age_seconds);
   const ref='member-tg:'+chatId+':'+msg.message_id;
-  const lang=await locale();
-  const reject=async(reason,detail,reviewRef=ref)=>{await reviewRow(env,row.user_id,reviewRef,reason);await feedback(rejectionText(reason,lang,detail));};
+  // Nothing below waits on the member's language before a dispatch: it is read only for messages.
+  const reject=(reason,detail,reviewRef=ref)=>later(async()=>{await reviewRow(env,row.user_id,reviewRef,reason);await feedback(rejectionText(reason,await locale(),detail));});
   const dispatch=async(signal,sourceRef,origin)=>{
    const dispatched=await dispatchToMember(env,row,signal,sourceRef);
-   const status='Status: '+dispatched.status+(dispatched.reason?' · '+dispatched.reason:'');
-   await feedback([describeSignal(signal,lang),sourceLine(origin,lang),status,'Execution is confirmed only by an EA/broker receipt in your Daily view.'].filter(Boolean).join('\n'),signal);
+   // Acknowledge only after the command reached the hub (or was stored for replay).
+   await later(async()=>{
+    const lang=await locale(),status='Status: '+dispatched.status+(dispatched.reason?' · '+dispatched.reason:'');
+    await feedback([describeSignal(signal,lang),sourceLine(origin,lang),status,'Execution is confirmed only by an EA/broker receipt in your Daily view.'].filter(Boolean).join('\n'),signal);
+   });
   };
 
   // Edited signal: only the same source may move SL/TP of the trade it opened.
   if(edited){
    const editRef=ref+':edit:'+(Number.isInteger(msg.edit_date)?msg.edit_date:'x');
    const prior=await priorOpenCommand(env,row.user_id,ref);
-   if(!prior){await reject('EDITED_MESSAGE_REQUIRES_REVIEW',null,editRef);continue;}
-   if(!telegramMessageFresh({date:msg.edit_date},now,windowSeconds)){await reject('STALE_SIGNAL',null,editRef);continue;}
-   if(!OPEN_TRADE_STATES.has(prior.status)){await reject('EDIT_TRADE_NOT_OPEN',prior.status,editRef);continue;}
+   if(!prior){await reject('EDITED_MESSAGE_REQUIRES_REVIEW',null,editRef);return;}
+   if(!telegramMessageFresh({date:msg.edit_date},now,windowSeconds)){await reject('STALE_SIGNAL',null,editRef);return;}
+   if(!OPEN_TRADE_STATES.has(prior.status)){await reject('EDIT_TRADE_NOT_OPEN',prior.status,editRef);return;}
    const before=JSON.parse(prior.payload_json);
    const next=msg.text?parseSignalMessage(msg.text,now,{defaultLots:row.default_lots,maxAgeMs:7*86400_000}):{ok:false,reason:'EDITED_MESSAGE_REQUIRES_REVIEW'};
-   if(!next.ok){await reject(next.reason,null,editRef);continue;}
+   if(!next.ok){await reject(next.reason,null,editRef);return;}
    const canonicalSymbol=before.broker_symbol&&next.signal.symbol==='XAUUSD'?before.symbol:next.signal.symbol;
-   if(next.signal.side!==before.side||canonicalSymbol!==before.symbol){await reject('EDIT_CHANGES_SIDE_OR_SYMBOL',null,editRef);continue;}
+   if(next.signal.side!==before.side||canonicalSymbol!==before.symbol){await reject('EDIT_CHANGES_SIDE_OR_SYMBOL',null,editRef);return;}
    const o=next.signal.order,b=before.order||{};
-   if(o.stop_loss===b.stop_loss&&JSON.stringify(o.take_profits)===JSON.stringify(b.take_profits)){await reviewRow(env,row.user_id,editRef,'EDIT_NO_TRADE_CHANGE');continue;}
+   if(o.stop_loss===b.stop_loss&&JSON.stringify(o.take_profits)===JSON.stringify(b.take_profits)){await later(()=>reviewRow(env,row.user_id,editRef,'EDIT_NO_TRADE_CHANGE'));return;}
    await dispatch({action:'MANAGE',correlation_id:before.correlation_id,management_event:'MODIFY',order:{stop_loss:o.stop_loss,take_profits:[...o.take_profits]},occurred_at:new Date(now).toISOString()},editRef);
-   continue;
+   return;
   }
 
   // Reply-based management of the trade the replied-to message opened.
   const event=parseManagementCommand(msg.text);
   if(event&&msg.reply_to_message?.message_id&&telegramMessageFresh(msg,now,windowSeconds)){
    const prior=await env.DB.prepare("SELECT payload_json FROM commands WHERE tenant_id=? AND source_type='telegram' AND source_ref=? LIMIT 1").bind(row.user_id,'member-tg:'+chatId+':'+msg.reply_to_message.message_id).first();
-   if(prior){const source=JSON.parse(prior.payload_json);await dispatch({action:'MANAGE',correlation_id:source.correlation_id,management_event:event.event,...(event.value!=null?{management_value:event.value}:{}),occurred_at:new Date(now).toISOString()},ref);continue;}
+   if(prior){const source=JSON.parse(prior.payload_json);await dispatch({action:'MANAGE',correlation_id:source.correlation_id,management_event:event.event,...(event.value!=null?{management_value:event.value}:{}),occurred_at:new Date(now).toISOString()},ref);return;}
   }
 
   // Ask the owning member to Confirm or Reject. Returns false when no warning could be
@@ -122,7 +143,7 @@ export async function routeTelegramSignal(update,env){
    const owner=String(row.owner_telegram_id||'');
    if(!env.TELEGRAM_BOT_TOKEN||!/^[0-9]{1,20}$/.test(owner))return false;
    const warnChat=privateChat?chatId:owner;
-   const seconds=confirmWindowSeconds(env),id=crypto.randomUUID();
+   const seconds=confirmWindowSeconds(env),id=crypto.randomUUID(),lang=await locale();
    await env.DB.prepare("UPDATE telegram_signal_confirmations SET status='expired',resolved_at=CURRENT_TIMESTAMP,resolved_by='system' WHERE user_id=? AND status='pending' AND expires_at<?").bind(row.user_id,now).run();
    const inserted=await env.DB.prepare('INSERT INTO telegram_signal_confirmations(id,user_id,source_ref,reason,origin,signal_json,detail_json,owner_telegram_id,warn_chat_id,lang,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,source_ref) DO NOTHING')
     .bind(id,row.user_id,ref,reason,origin,JSON.stringify(signal),JSON.stringify({differences,issues}),owner,warnChat,lang,now+seconds*1000).run();
@@ -135,7 +156,7 @@ export async function routeTelegramSignal(update,env){
    return true;
   };
 
-  if(!telegramMessageFresh(msg,now,windowSeconds)){await reject('STALE_SIGNAL');continue;}
+  if(!telegramMessageFresh(msg,now,windowSeconds)){await reject('STALE_SIGNAL');return;}
   const confirmOn=mismatchConfirmEnabled(row),crossCheck=env.TELEGRAM_IMAGE_CROSSCHECK!=='off';
   const options={defaultLots:row.default_lots,maxAgeMs:windowSeconds*1000};
   const fromCaption=msg.text?parseSignalMessage(msg.text,now,options):null;
@@ -144,8 +165,8 @@ export async function routeTelegramSignal(update,env){
    // Caption is authoritative; a readable picture that disagrees never auto-executes:
    // the member confirms the caption values, or (option off) it is rejected.
    origin='caption';
-   if(env.AI&&crossCheck){const seen=await imageText();if(seen.ok){const fromImage=parseSignalMessage(seen.text,now,options);if(fromImage.ok){const diff=signalDifferences(fromCaption.signal,fromImage.signal);if(diff.length){
-    if(confirmOn&&await requestConfirmation({kind:'mismatch',reason:'IMAGE_CAPTION_MISMATCH',signal:fromCaption.signal,origin:'caption',differences:signalFieldDifferences(fromCaption.signal,fromImage.signal)}))continue;
+   if(env.AI&&crossCheck){const seen=await imageText(crossCheckTimeoutMs(env));if(seen.ok){const fromImage=parseSignalMessage(seen.text,now,options);if(fromImage.ok){const diff=signalDifferences(fromCaption.signal,fromImage.signal);if(diff.length){
+    if(confirmOn&&await requestConfirmation({kind:'mismatch',reason:'IMAGE_CAPTION_MISMATCH',signal:fromCaption.signal,origin:'caption',differences:signalFieldDifferences(fromCaption.signal,fromImage.signal)}))return;
     parsed={ok:false,reason:'IMAGE_CAPTION_MISMATCH',detail:diff.join(', ')};
    }}}}
    parsed=parsed||fromCaption;
@@ -162,15 +183,18 @@ export async function routeTelegramSignal(update,env){
      const issues=crossCheck?imageConfidenceIssues(fromImage.signal,msg.text):[];
      if(!issues.length){parsed=fromImage;origin='image';}
      else{
-      if(confirmOn&&await requestConfirmation({kind:'low_confidence',reason:'IMAGE_LOW_CONFIDENCE',signal:fromImage.signal,origin:'image',issues}))continue;
+      if(confirmOn&&await requestConfirmation({kind:'low_confidence',reason:'IMAGE_LOW_CONFIDENCE',signal:fromImage.signal,origin:'image',issues}))return;
       parsed={ok:false,reason:'IMAGE_LOW_CONFIDENCE',detail:issues.map(i=>i.type==='rr'?'RR 1:'+(i.actual??'?')+' vs 1:'+i.stated:'side').join(', ')};
      }
     }
    }
   }else parsed=fromCaption;
-  if(!parsed.ok){await reject(parsed.reason,parsed.detail);continue;}
+  if(!parsed.ok){await reject(parsed.reason,parsed.detail);return;}
   await dispatch(parsed.signal,ref,origin);
- }
+ };
+ const settled=await Promise.allSettled(rows.results.map(handleRow));
+ // Any failure still fails the webhook so Telegram redelivers; commands are idempotent per source.
+ const failed=settled.find(r=>r.status==='rejected');if(failed)throw failed.reason;
  return Response.json({ok:true,routed:true});
 }
 
@@ -196,7 +220,7 @@ export async function signalConfirmationCallback(cb,env,now=Date.now()){
  const review=()=>reviewRow(env,row.user_id,row.source_ref,row.reason);
  if(tap.action==='reject'){if(!await close('rejected',String(cb.from.id)))return already();await review();return finish('rejected',t.rejected);}
  if(now>Number(row.expires_at)){if(!await close('expired','system'))return already();await review();return finish('expired',t.expired);}
- const member=await env.DB.prepare("SELECT m.user_id,sl.agent_id FROM member_signal_settings m JOIN site_users u ON u.id=m.user_id JOIN site_licenses sl ON sl.user_id=u.id WHERE m.user_id=? AND m.telegram_verified=1 AND m.telegram_to_mt5=1 AND u.status='active' LIMIT 1").bind(row.user_id).first();
+ const member=await env.DB.prepare("SELECT m.user_id,m.policy_json,m.broker_gold_symbol,sl.agent_id,"+ROUTE_MODE_SQL+" FROM member_signal_settings m JOIN site_users u ON u.id=m.user_id JOIN site_licenses sl ON sl.user_id=u.id WHERE m.user_id=? AND m.telegram_verified=1 AND m.telegram_to_mt5=1 AND u.status='active' LIMIT 1").bind(row.user_id).first();
  if(!member){if(!await close('rejected','route_off'))return already();await review();return finish('rejected',t.routeOff);}
  const claim=await env.DB.prepare("UPDATE telegram_signal_confirmations SET status='confirmed',resolved_at=CURRENT_TIMESTAMP,resolved_by=? WHERE id=? AND status='pending' AND expires_at>=?").bind(String(cb.from.id),tap.id,now).run();
  if(claim.meta?.changes!==1)return already();

@@ -1,7 +1,7 @@
 // Manual confirmation for Telegram signals whose caption and chart image disagree,
 // or whose chart-only reading looks unreliable. Nothing here executes a trade:
 // it builds the warning, the inline keyboard and the plausibility checks.
-export const CONFIRM_WINDOW_DEFAULT_SECONDS=600;
+export const CONFIRM_WINDOW_DEFAULT_SECONDS=300;
 export const CONFIRM_WINDOW_MIN_SECONDS=60;
 export const CONFIRM_WINDOW_MAX_SECONDS=1800;
 export const RR_TOLERANCE=0.15;

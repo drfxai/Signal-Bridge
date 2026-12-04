@@ -22,7 +22,7 @@ input group "=== Advanced | SignalBridge Cloud ==="
 input string InpCloudHost="signalbridge.drfx.online";
 input int InpCloudPort=443;
 input string InpCloudPath="/v1/ea/ws";
-input int InpTimerMs=50;
+input int InpTimerMs=25; // Socket read cadence (20-1000 ms); new commands are also read on every tick
 input int InpReconnectMs=1000;
 input group "=== Optional private broker trade analytics ==="
 input bool InpEnableDealHistory=false; // Opt in; reporting only, no trading operations
@@ -1459,7 +1459,10 @@ void OnChartEvent(const int id,const long &lparam,const double &dparam,const str
 
 int OnInit(){if(InpPartialPercent<=0||InpPartialPercent>=100||InpBreakEvenBufferPoints<0||(InpTP1Action!=SB_EXIT_CLOSE&&InpTP2Action!=SB_EXIT_CLOSE&&InpTP3Action!=SB_EXIT_CLOSE)||InpDefaultLots<=0||InpDefaultLots>InpMaxLot||(InpEnableDailyDrawdown&&(InpDailyDrawdownPercent<=0||InpDailyDrawdownPercent>100))||InpTestSymbol==""){Print("SignalBridge: invalid lot, symbol or daily drawdown input");return INIT_PARAMETERS_INCORRECT;}RiskInit();DealCursorLoad();LoadPolicyDefaults();RiskCheck();RecoverClosedTargets();MathSrand((int)(GetTickCount64()^(ulong)AccountInfoInteger(ACCOUNT_LOGIN)));Print("SignalBridge EA v0.31.0 starting. Account: ",AccountMode(),"; server: ",InpCloudHost," (no secret printed).");if(!ValidActivationCode(InpActivationCode)){g_connStage=InpActivationCode==""?"ACTIVATION CODE REQUIRED":"INVALID ACTIVATION CODE";Print("SignalBridge: activation code missing or invalid; obtain a 43-character code from your DrFX client portal.");}if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO)Print("SignalBridge: non-DEMO account detected. Automatic signal execution remains DEMO-only; LIVE tests require explicit opt-in.");g_compact=InpCompact;PendingLoad();ReceiptLoad();g_testLock=FileOpen(TimedTestFile()+".lock",FILE_COMMON|FILE_READ|FILE_WRITE|FILE_BIN);if(g_testLock!=INVALID_HANDLE)LoadTimedTest();trade.SetExpertMagicNumber(InpMagic);trade.SetDeviationInPoints(InpSlippagePoints);trade.LogLevel(LOG_LEVEL_ERRORS);int ms=InpTimerMs;if(ms<20)ms=20;if(ms>1000)ms=1000;if(!EventSetMillisecondTimer(ms)){PrintFormat("SignalBridge: timer initialization failed (%d)",GetLastError());return INIT_FAILED;}CloseTimedTest();if(!TimedTestActive())EnsureCloud();RenderPanel();return INIT_SUCCEEDED;}
 void OnDeinit(const int reason){EventKillTimer();PanelDestroy();if(g_testLock!=INVALID_HANDLE){FileClose(g_testLock);g_testLock=INVALID_HANDLE;}DisconnectCloud();DeletePanel();ChartRedraw(0);}
-void OnTick(){RiskCheck();ProcessPositionTargets();CloseTimedTest();}
+// Commands are pushed over the EA WebSocket; reading them on each tick as well as on the
+// timer lets a busy symbol pick a new signal up without waiting for the next timer event.
+// Reads are non-blocking; reconnects stay on the timer, and nothing is read during a timed test.
+void OnTick(){RiskCheck();ProcessPositionTargets();CloseTimedTest();if(!TimedTestActive())PumpCloud();}
 void OnTimer(){
  RiskCheck();ProcessPositionTargets();CloseTimedTest();
  // During the five-second test/recovery, avoid blocking reconnects and socket writes.

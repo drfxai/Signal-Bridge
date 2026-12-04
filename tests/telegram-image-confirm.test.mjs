@@ -73,7 +73,7 @@ test('Case A: caption/image mismatch asks to confirm and lists each differing fi
   assert.match(w.text,/• Entry: caption 3731 · image 3635/);
   assert.match(w.text,/• SL: caption 3720 · image 3625/);
   assert.match(w.text,/• TP: caption 3739 \/ 3742 \/ 3745 · image 3645 \/ 3650 \/ 3660/);
-  assert.match(w.text,/CAPTION values are used/);assert.match(w.text,/Entry 3731 · SL 3720/);assert.match(w.text,/within 10 min/);
+  assert.match(w.text,/CAPTION values are used/);assert.match(w.text,/Entry 3731 · SL 3720/);assert.match(w.text,/within 5 min/);
   const [confirm,reject]=w.reply_markup.inline_keyboard[0];
   assert.equal(confirm.text,'✅ Confirm & open');assert.equal(reject.text,'❌ Reject');
   assert.ok(Buffer.byteLength(confirm.callback_data)<=64);
@@ -132,7 +132,7 @@ test('Confirm after the confirm window answers expired and opens nothing',async(
   assert.match(f.sent('editMessageText').at(-1).text,/⌛ Expired · not opened/);
   assert.deepEqual(f.reviews(),['IMAGE_CAPTION_MISMATCH']);
  }finally{f.restore();}
- assert.equal(confirmWindowSeconds({}),600);assert.equal(confirmWindowSeconds({TELEGRAM_SIGNAL_CONFIRM_SECONDS:'5'}),60);assert.equal(confirmWindowSeconds({TELEGRAM_SIGNAL_CONFIRM_SECONDS:'99999'}),1800);
+ assert.equal(confirmWindowSeconds({}),300);assert.equal(confirmWindowSeconds({TELEGRAM_SIGNAL_CONFIRM_SECONDS:'600'}),600);assert.equal(confirmWindowSeconds({TELEGRAM_SIGNAL_CONFIRM_SECONDS:'5'}),60);assert.equal(confirmWindowSeconds({TELEGRAM_SIGNAL_CONFIRM_SECONDS:'99999'}),1800);
 });
 
 test('only the owning member in the warning chat can confirm',async()=>{
@@ -283,4 +283,143 @@ test('bot webhook routes confirmation taps before other callbacks and subscribes
  assert.match(worker,/requiredUpdates=\[[^\]]*'callback_query'/);
  const migration=readFileSync('worker/migrations/0016_image_signal_confirm.sql','utf8');
  assert.doesNotMatch(migration,/\bDROP\b|RENAME/i);
+});
+
+// ---- Confirm window default (5 min) and the low-latency delivery path ----
+import {telegramImageRef,readTelegramImageText,crossCheckTimeoutMs,IMAGE_CROSSCHECK_TIMEOUT_MS} from '../site/src/telegram-image-signal.mjs';
+const TEXT_SIGNAL='BUY XAUUSD NOW\nEntry: 3731\nSL: 3720\nTP1: 3739\nTP2: 3742\nTP3: 3745';
+const textMsg=(id,text,chat=OWNER,type='private')=>({update_id:id,[type==='channel'?'channel_post':'message']:{message_id:id,date:nowSec(),chat:{id:chat,type},...(type==='private'?{from:{id:OWNER}}:{}),text}});
+const waitCtx=()=>{const tasks=[];return {tasks,waitUntil(p){tasks.push(p)},drain:()=>Promise.all(tasks)};};
+
+test('default confirm window is 5 minutes: Confirm at 4 min opens, at 6 min expires',async()=>{
+ const f=fixture({ai:CASE_A_CHART});
+ try{
+  await routeTelegramSignal(photoMsg(30,CASE_A_CAPTION),f.env);
+  await routeTelegramSignal(photoMsg(31,CASE_A_CAPTION),f.env);
+  const [a,b]=f.confirmations();
+  assert.ok(Math.abs(Number(a.expires_at)-Date.now()-300_000)<5_000,'pending decision expires 300 s after the warning');
+  assert.match(f.warnings()[0].text,/within 5 min/);
+  const late=await f.tap(0,{index:1,now:Date.now()+6*60_000});
+  assert.equal((await late.json()).status,'expired');assert.equal(f.calls.length,0);
+  const inTime=await f.tap(0,{index:0,now:Date.now()+4*60_000});
+  assert.equal((await inTime.json()).status,'confirmed');assert.equal(f.calls.length,1);
+  assert.deepEqual([a.status,b.status],['pending','pending']);
+ }finally{f.restore();}
+ assert.equal(confirmWindowSeconds({TELEGRAM_SIGNAL_CONFIRM_SECONDS:'900'}),900,'override still applies');
+});
+
+test('text signal: dispatched before any Telegram reply, and the webhook does not wait for the reply',async()=>{
+ const f=fixture();
+ let release;const gate=new Promise(r=>release=r);const order=[];
+ const hub=f.env.AGENT_HUB.get;f.env.AGENT_HUB.get=()=>({async fetch(req){order.push('dispatch');f.calls.push(JSON.parse(await req.text()));return Response.json({delivered:1})}});
+ const inner=globalThis.fetch;globalThis.fetch=async(url,init)=>{if(/sendWidget|sendMessage/.test(String(url))){order.push('reply');await gate;}return inner(url,init);};
+ const ctx=waitCtx();
+ try{
+  const res=await routeTelegramSignal(textMsg(40,TEXT_SIGNAL),f.env,ctx);
+  assert.equal((await res.json()).routed,true,'webhook answered while the reply is still in flight');
+  assert.equal(f.calls.length,1);assert.equal(order[0],'dispatch');
+  release();await ctx.drain();
+  assert.deepEqual(order,['dispatch','reply']);
+  assert.match(f.feedbackText?f.feedbackText():JSON.stringify(f.sent('sendWidget')),/Status: DELIVERED/);
+ }finally{f.env.AGENT_HUB.get=hub;globalThis.fetch=inner;f.restore();}
+});
+
+test('text signal reaches the EA hub after two D1 statements (authorization + command insert)',async()=>{
+ const f=fixture();
+ const sql=[];let atDispatch=null;const prepare=f.env.DB.prepare;f.env.DB.prepare=s=>{sql.push(s);return prepare(s);};
+ f.env.AGENT_HUB.get=()=>({async fetch(req){atDispatch=sql.slice();f.calls.push(JSON.parse(await req.text()));return Response.json({delivered:1})}});
+ try{
+  await routeTelegramSignal(textMsg(41,TEXT_SIGNAL),f.env,waitCtx());
+  assert.equal(f.calls.length,1);
+  assert.equal(atDispatch.length,2,atDispatch.join('\n---\n'));
+  assert.match(atDispatch[0],/FROM member_signal_settings m/);assert.match(atDispatch[0],/route_delivery_mode/);
+  assert.match(atDispatch[1],/^INSERT INTO commands/);
+  assert.equal(f.calls[0].exit_policy.tp2,DEFAULT_POLICY.tp2,'exit policy comes from the same settings row');
+ }finally{f.restore();}
+});
+
+test('Telegram redelivery of the same message is still executed once (insert is the duplicate check)',async()=>{
+ const f=fixture();
+ try{
+  await routeTelegramSignal(textMsg(42,TEXT_SIGNAL),f.env);
+  await routeTelegramSignal(textMsg(42,TEXT_SIGNAL),f.env);
+  assert.equal(f.calls.length,1);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM commands').get().n,1);
+ }finally{f.restore();}
+ // A still-PENDING command (EA was offline) is re-offered on redelivery, as before.
+ const g=fixture();let online=false;
+ g.env.AGENT_HUB.get=()=>({async fetch(req){g.calls.push(JSON.parse(await req.text()));return Response.json(online?{delivered:1}:{delivered:0,reason:'EA_OFFLINE'})}});
+ try{
+  await routeTelegramSignal(textMsg(43,TEXT_SIGNAL),g.env);online=true;
+  await routeTelegramSignal(textMsg(43,TEXT_SIGNAL),g.env);
+  assert.equal(g.calls.length,2);assert.equal(g.calls[0].command_id,g.calls[1].command_id);
+  assert.equal(g.db.prepare('SELECT status FROM commands').get().status,'DELIVERED');
+ }finally{g.restore();}
+});
+
+test('execution mode stays scoped to the exact member and EA when read with the authorization',async()=>{
+ const f=fixture({chat:CHANNEL});
+ const ins=(id,tenant,agent,mode,status='active',at='2026-01-01')=>f.db.prepare("INSERT INTO ingress_connections(id,tenant_id,provider,token_sha256,status,agent_id,delivery_mode,created_at) VALUES (?,?,'tradingview',?,?,?,?,?)").run(id,tenant,digest(id),status,agent,mode,at);
+ ins('c1','usr_a','ea_a','demo_execute');ins('c2','usr_a','ea_other','dry_run','active','2026-02-01');ins('c3','usr_b','ea_a','dry_run','active','2026-03-01');ins('c4','usr_a','ea_a','dry_run','revoked','2026-04-01');
+ try{
+  await routeTelegramSignal(textMsg(44,TEXT_SIGNAL,CHANNEL,'channel'),f.env);
+  assert.equal(f.calls.length,1);assert.equal(f.calls[0].execution_mode,'demo_execute');
+  f.db.prepare("UPDATE ingress_connections SET status='revoked' WHERE id='c1'").run();
+  await routeTelegramSignal(textMsg(45,TEXT_SIGNAL,CHANNEL,'channel'),f.env);
+  assert.equal(f.calls[1].execution_mode,'dry_run','no active agent-matched route fails closed to dry_run');
+ }finally{f.restore();}
+});
+
+test('channel signal reaches every subscribed member in parallel',async()=>{
+ const f=fixture({chat:CHANNEL});
+ f.db.exec("INSERT INTO site_users (id,email,telegram_id) VALUES ('usr_b','b@example.test','999')");
+ f.db.prepare("INSERT INTO agent_connections (id,tenant_id,token_sha256) VALUES ('ea_b','usr_b',?)").run(digest('agent-b'));
+ f.db.prepare("INSERT INTO ea_licenses (id,agent_id,token_sha256,plan,duration_modifier,account_login,account_server,activated_at,expires_at) VALUES ('lic_b','ea_b',?,'trial','+1 month','456','Demo','2026-01-01','2099-01-01 00:00:00')").run(digest('license-b'));
+ f.db.exec("INSERT INTO site_licenses (user_id,agent_id,license_id,encrypted_code,nonce) VALUES ('usr_b','ea_b','lic_b','x','x')");
+ f.db.prepare("INSERT INTO member_signal_settings(user_id,telegram_chat_id,telegram_verified,telegram_to_mt5) VALUES ('usr_b',?,1,1)").run(String(CHANNEL));
+ let inFlight=0,peak=0;
+ f.env.AGENT_HUB.get=()=>({async fetch(req){inFlight++;peak=Math.max(peak,inFlight);await new Promise(r=>setTimeout(r,30));inFlight--;f.calls.push(JSON.parse(await req.text()));return Response.json({delivered:1})}});
+ try{
+  await routeTelegramSignal(textMsg(46,TEXT_SIGNAL,CHANNEL,'channel'),f.env);
+  assert.deepEqual(f.calls.map(c=>c.tenant_id).sort(),['usr_a','usr_b']);
+  assert.equal(peak,2,'both members were dispatched concurrently');
+ }finally{f.restore();}
+});
+
+test('cross-check of a complete caption has a tight budget; on timeout the caption is used, never the image',async()=>{
+ assert.equal(crossCheckTimeoutMs({}),IMAGE_CROSSCHECK_TIMEOUT_MS);assert.equal(crossCheckTimeoutMs({TELEGRAM_CROSSCHECK_TIMEOUT_MS:'100'}),2000);assert.equal(crossCheckTimeoutMs({TELEGRAM_CROSSCHECK_TIMEOUT_MS:'99999'}),12000);
+ const f=fixture({ai:()=>new Promise(()=>{}),env:{TELEGRAM_CROSSCHECK_TIMEOUT_MS:'2000'}});
+ f.env.AI.run=()=>new Promise(()=>{});
+ try{
+  const started=Date.now();
+  await routeTelegramSignal(photoMsg(47,CASE_A_CAPTION),f.env);
+  assert.ok(Date.now()-started<4000,'did not wait for the 12 s chart-only budget');
+  assert.equal(f.calls.length,1);assert.equal(f.calls[0].order.stop_loss,3720,'caption values');
+  assert.equal(f.warnings().length,0);
+ }finally{f.restore();}
+});
+
+test('image read has one deadline for getFile, download and vision together',async()=>{
+ const slow=async()=>{await new Promise(r=>setTimeout(r,200));return Response.json({ok:true,result:{file_path:'photos/a.png'}});};
+ const env={AI:{run:async()=>({response:'x'})},TELEGRAM_BOT_TOKEN:'t'};
+ const r=await readTelegramImageText(env,{file_id:'p'},{fetchImpl:slow,timeoutMs:50});
+ assert.deepEqual(r,{ok:false,reason:'IMAGE_UNREADABLE',detail:'OCR_TIMEOUT'});
+});
+
+test('the smallest Telegram photo size that keeps price labels legible is downloaded',()=>{
+ const sizes=[{file_id:'s',width:90,height:51,file_size:1e3},{file_id:'m',width:320,height:180,file_size:9e3},{file_id:'x',width:800,height:450,file_size:5e4},{file_id:'y',width:1280,height:720,file_size:1e5},{file_id:'w',width:2560,height:1440,file_size:4e5}];
+ assert.equal(telegramImageRef({photo:sizes}).file_id,'y');
+ assert.equal(telegramImageRef({photo:[...sizes].reverse()}).file_id,'y');
+ assert.equal(telegramImageRef({photo:sizes.slice(0,3)}).file_id,'x','largest when none reaches 1280');
+ assert.equal(telegramImageRef({photo:[{file_id:'tall',width:720,height:1280,file_size:1e5},{file_id:'x',width:450,height:800}]}).file_id,'tall');
+});
+
+test('EA reads pushed commands on every tick as well as on a 25 ms timer, never during a timed test',()=>{
+ const mq=readFileSync('mt5/DrFX_SignalBridge_EA.mq5','utf8');
+ assert.match(mq,/input int InpTimerMs=25;/);assert.match(mq,/if\(ms<20\)ms=20;if\(ms>1000\)ms=1000;/);
+ assert.match(mq,/void OnTick\(\)\{RiskCheck\(\);ProcessPositionTargets\(\);CloseTimedTest\(\);if\(!TimedTestActive\(\)\)PumpCloud\(\);\}/);
+ const tick=mq.slice(mq.indexOf('void OnTick()'),mq.indexOf('void OnTimer()'));assert.doesNotMatch(tick,/EnsureCloud/,'no blocking reconnect on ticks');
+ // Safety checks before OrderSend are unchanged.
+ const open=mq.slice(mq.indexOf('void HandleOpen('),mq.indexOf('void HandleManage('));
+ for(const check of ['command expired','price already beyond SL before entry','price deviation too large','HistoryHasTag(tag,oldDeal)','RegisterPending(tag,id)','trade.Buy('])assert.ok(open.includes(check),check);
 });
