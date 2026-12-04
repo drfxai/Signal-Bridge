@@ -1,6 +1,7 @@
 import {tradeComment} from './signal-metadata.mjs';
 import {memberPolicy,policyFields,validatePolicy} from './member-policy.mjs';
 import {ingestDealBatch} from './deal-history.mjs';
+import {hasDistanceLevels} from './pip-size.mjs';
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 const RECEIPT_CACHE_MS=60_000;
 const RECEIPT_CACHE_LIMIT=128;
@@ -19,9 +20,16 @@ function eaCorrelationTag(value){
  for(let i=0;i<s.length;i++){const n=s.charCodeAt(i);a=Math.imul(a^n,16777619)>>>0;b=Math.imul(b^(n+i),3266489917)>>>0}
  return (a.toString(16).padStart(8,'0')+b.toString(16).padStart(8,'0')).slice(0,12);
 }
+// SL/TP offsets measured by the EA from the live fill: a pip offset travels as its
+// price distance ("3"), a point offset as broker points ("30pt"); "0" means none.
+function eaOffset(off){
+ if(!off||!(Number(off.value)>0))return '0';
+ if(off.unit==='points')return Number(off.value)+'pt';
+ return Number(off.price)>0?String(Number(off.price)):'0';
+}
 function encodeEaCommand(c){
- const o=c.order||{},t=Array.isArray(o.take_profits)?o.take_profits:[],expiry=c.expires_at?Date.parse(c.expires_at):0;
- return ['CMD',safe(c.command_id,64),safe(c.execution_mode,32),safe(c.action,16),safe(c.management_event||'ENTRY',16),safe(c.side||'',8),safe(c.symbol||'',32),safe(c.correlation_tag||eaCorrelationTag(c.correlation_id||c.command_id),12),safe(o.volume?.mode||'FIXED_LOTS',24),Number(o.volume?.value||0),Number(o.reference_price||0),Number(o.stop_loss||0),Number(t[0]||0),Number(t[1]||0),Number(t[2]||0),Number.isFinite(expiry)?expiry:0,safe(c.source?.type||'unknown',24),safe(c.source?.strategy||'',80),safe(c.test_account?.mode||'',12),safe(c.test_account?.login||'',64),safe(c.test_account?.server||'',120),c.exit_policy?policyFields(c.exit_policy):'||||',c.broker_symbol?'EXACT_SYMBOL':'',tradeComment(c.source),Number(o.entry_range?.min||0),Number(o.entry_range?.max||0),Number(c.management_value||0)].join('|');
+ const o=c.order||{},t=Array.isArray(o.take_profits)?o.take_profits:[],d=Array.isArray(o.take_profit_distances)?o.take_profit_distances:[],expiry=c.expires_at?Date.parse(c.expires_at):0;
+ return ['CMD',safe(c.command_id,64),safe(c.execution_mode,32),safe(c.action,16),safe(c.management_event||'ENTRY',16),safe(c.side||'',8),safe(c.symbol||'',32),safe(c.correlation_tag||eaCorrelationTag(c.correlation_id||c.command_id),12),safe(o.volume?.mode||'FIXED_LOTS',24),Number(o.volume?.value||0),Number(o.reference_price||0),Number(o.stop_loss||0),Number(t[0]||0),Number(t[1]||0),Number(t[2]||0),Number.isFinite(expiry)?expiry:0,safe(c.source?.type||'unknown',24),safe(c.source?.strategy||'',80),safe(c.test_account?.mode||'',12),safe(c.test_account?.login||'',64),safe(c.test_account?.server||'',120),c.exit_policy?policyFields(c.exit_policy):'||||',c.broker_symbol?'EXACT_SYMBOL':'',tradeComment(c.source),Number(o.entry_range?.min||0),Number(o.entry_range?.max||0),Number(c.management_value||0),eaOffset(o.stop_loss_distance),eaOffset(d[0]),eaOffset(d[1]),eaOffset(d[2])].join('|');
 }
 
 export class AgentHub{
@@ -66,7 +74,7 @@ export class AgentHub{
   a.expectedLogin=row.account_login;a.expectedServer=row.account_server;a.licenseExpires=row.expires_at;
   return true;
  }
- sendCommand(ws,cmd,replay=false){const a=ws.deserializeAttachment()||{};if(cmd.broker_symbol&&(a.role!=='ea'||!(a.capabilities||[]).includes('broker-symbol-v1')))return false;if(cmd.action==='OPEN'&&cmd.exit_policy&&(a.role!=='ea'||!(a.capabilities||[]).includes('exit-policy-v1')))return false;if(cmd.action==='OPEN'&&cmd.order?.entry_range&&(a.role!=='ea'||!(a.capabilities||[]).includes('entry-range-v1')))return false;if(cmd.action==='MANAGE'&&MANAGE_V2_EVENTS.has(cmd.management_event)&&(a.role!=='ea'||!(a.capabilities||[]).includes('manage-v2')))return false;if(cmd.action==='TEST'&&(a.role!=='ea'||!(a.capabilities||[]).some(c=>['timed-test-v1','timed-test-v2','live-test-v2'].includes(c))))return false;if(a.role==='ea')ws.send(encodeEaCommand(cmd));else ws.send(JSON.stringify({type:'command',...cmd,replay}));return true}
+ sendCommand(ws,cmd,replay=false){const a=ws.deserializeAttachment()||{};if(cmd.action==='OPEN'&&hasDistanceLevels(cmd.order)&&(a.role!=='ea'||!(a.capabilities||[]).includes('pip-distance-v1')))return false;if(cmd.broker_symbol&&(a.role!=='ea'||!(a.capabilities||[]).includes('broker-symbol-v1')))return false;if(cmd.action==='OPEN'&&cmd.exit_policy&&(a.role!=='ea'||!(a.capabilities||[]).includes('exit-policy-v1')))return false;if(cmd.action==='OPEN'&&cmd.order?.entry_range&&(a.role!=='ea'||!(a.capabilities||[]).includes('entry-range-v1')))return false;if(cmd.action==='MANAGE'&&MANAGE_V2_EVENTS.has(cmd.management_event)&&(a.role!=='ea'||!(a.capabilities||[]).includes('manage-v2')))return false;if(cmd.action==='TEST'&&(a.role!=='ea'||!(a.capabilities||[]).some(c=>['timed-test-v1','timed-test-v2','live-test-v2'].includes(c))))return false;if(a.role==='ea')ws.send(encodeEaCommand(cmd));else ws.send(JSON.stringify({type:'command',...cmd,replay}));return true}
  async bindEaAccount(a,account,ws){
   if(a.role==='ea')return this.bindEaLicense(a,account,ws);
   if(a.expectedLogin&&a.expectedLogin!==account.login){ws.send('ERR|ACCOUNT_MISMATCH');ws.close(1008,'account mismatch');return false}
@@ -117,7 +125,7 @@ export class AgentHub{
    const wasReady=terminalReadyAttachment(a);
    if(!account.login||!account.server||(!wasReady&&!await this.bindEaAccount(a,account,ws)))return;
    if(!await this.licenseIsValid({...a,account})){ws.send('ERR|LICENSE_INVALID');ws.close(1008,'license invalid');return;}
-   a.capabilities=String(p[8]||'').split(',').filter(c=>['timed-test-v1','timed-test-v2','live-test-v2','test-config-v1','risk-v1','exit-policy-v1','reports-v1','deal-history-v1','broker-symbol-v1','entry-range-v1','manage-v2'].includes(c));
+   a.capabilities=String(p[8]||'').split(',').filter(c=>['timed-test-v1','timed-test-v2','live-test-v2','test-config-v1','risk-v1','exit-policy-v1','reports-v1','deal-history-v1','broker-symbol-v1','entry-range-v1','manage-v2','pip-distance-v1'].includes(c));
    a.account=account;a.terminalOnline=true;
    const config=JSON.stringify(eaConfiguration(a));
    if(a.lastConfigSignature!==config){

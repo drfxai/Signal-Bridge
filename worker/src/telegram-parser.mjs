@@ -1,6 +1,7 @@
 // Deterministic, fail-closed parser for human Telegram trade signals.
 // Only explicit, labelled values become prices. Anything ambiguous returns a
 // precise reason and is routed to review; it never becomes an order.
+import {pipSize,approximateLevels} from './pip-size.mjs';
 const POSITIVE=v=>Number.isFinite(v)&&v>0;
 const DIGITS={'۰':'0','۱':'1','۲':'2','۳':'3','۴':'4','۵':'5','۶':'6','۷':'7','۸':'8','۹':'9','٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9'};
 const NUM='[-+]?[0-9]+(?:\\.[0-9]+)?';
@@ -120,11 +121,56 @@ function expandTargetLists(text){
  return {text:raw,error};
 }
 
+// SL/TP written as a distance: "sl 30 pips", "SL:30pip", "tp2 60p", "tp 30 points".
+// Each distance is swapped for a placeholder number so the label rules above
+// (numbering, duplicates, required fields) apply unchanged, then mapped back.
+const DIST_BASE=987654300;
+const DIST_UNIT='PIPS?|PTS?|POINTS?|P|پیپ|پوینت';
+const DIST_EDGE='(?=$|[^'+WORD_EDGE+'])';
+const SL_LABEL='SL|STOP\\s*LOSS|STOPLOSS|STOP|حد\\s*ضرر|استاپ\\s*لاس|استاپ|وقف\\s*الخسارة|وقف\\s*خسارة';
+const TP_DIST_LABEL='TP[123]?|TAKE\\s*PROFIT|TARGET|هدف|تارگت';
+const unitOf=u=>/^(?:PIPS?|P|پیپ)$/i.test(u)?'pips':'points';
+function extractDistanceLevels(text){
+ const offsets=[];let error=null;
+ const slot=(value,unit)=>{const v=Number(value);offsets.push({value:v,unit:unitOf(unit)});return String(DIST_BASE+offsets.length-1);};
+ // "TP 30/60/90 pips" or "TPs: 30 60 90 pips": one unit for the whole list.
+ let out=text.replace(new RegExp('(?<!['+WORD_EDGE+'])(?:TPS?|TARGETS?|TAKE\\s*PROFITS?)[ \\t]*[:=]?[ \\t]*('+UNUM+'(?:[ \\t]*[,/|][ \\t]*'+UNUM+'|[ \\t]+'+UNUM+')+)[ \\t]*('+DIST_UNIT+')'+DIST_EDGE,'gi'),(all,list,unit)=>{
+  const values=list.trim().split(/[\s,\/|]+/).filter(Boolean);
+  if(values.length>3){error='TOO_MANY_TARGETS_REQUIRES_REVIEW';return all;}
+  return '\n'+values.map((v,i)=>'TP'+(i+1)+': '+slot(v,unit)).join('\n')+'\n';
+ });
+ out=out.replace(new RegExp('(?<!['+WORD_EDGE+'])('+SL_LABEL+'|'+TP_DIST_LABEL+')(\\s*(?:[:=@]|-(?=\\s))?\\s*)('+UNUM+')\\s*('+DIST_UNIT+')'+DIST_EDGE,'gi'),(all,label,sep,value,unit)=>{const tp=label.match(/^TP([123])$/i);const canonical=new RegExp('^(?:'+SL_LABEL+')$','i').test(label)?'SL':tp?'TP'+tp[1]:'TP';return ' '+canonical+': '+slot(value,unit)+' ';});
+ return {text:out,offsets,error};
+}
+const offsetIndex=v=>Number.isInteger(v)&&v>=DIST_BASE&&v<DIST_BASE+100?v-DIST_BASE:-1;
+// A bare SL/TP number far from every other price is a unit mistake ("sl 30" meant
+// 30 pips), never a price. Returns the suspicious fields, e.g. ["SL 30"].
+export const LEVEL_MAX_DEVIATION=0.5;
+function implausibleLevels(levels,entry,pip){
+ const known=levels.filter(l=>POSITIVE(l.value));
+ if(entry!=null)return known.filter(l=>Math.abs(l.value-entry)/entry>LEVEL_MAX_DEVIATION);
+ if(known.length<2)return [];
+ const near=(a,b)=>Math.max(a,b)/Math.min(a,b)<=1+LEVEL_MAX_DEVIATION;
+ const counts=known.map(l=>known.filter(o=>o!==l&&near(o.value,l.value)).length);
+ if(counts.every(c=>c===known.length-1))return [];
+ const least=Math.min(...counts),odd=known.filter((l,i)=>counts[i]===least);
+ // Even split ("sl 30 tp 3761"): blame the whole numbers that read as a sane pip distance.
+ if(odd.length===known.length){
+  const others=l=>known.filter(o=>o!==l).map(o=>o.value);
+  const asPips=odd.filter(l=>Number.isInteger(l.value)&&others(l).every(v=>l.value*pip<v*LEVEL_MAX_DEVIATION));
+  if(asPips.length&&asPips.length<odd.length)return asPips;
+ }
+ return odd;
+}
+const fmtLevel=v=>String(+v.toFixed(5));
+
 export function parseTelegramTrade(text,nowMs=Date.now(),options={}){
  let raw=normalizeSignalText(text).replace(/[,;|](?=[A-Za-z])/g,' ' );
  if(!raw||raw.length>4096)return {ok:false,reason:'EMPTY_OR_TOO_LONG'};
  if(/\b(?:BUY|SELL)[ \t]+(?:LIMIT|STOP)\b/i.test(raw))return {ok:false,reason:'PENDING_ORDER_REQUIRES_REVIEW'};
  const stamp=extractSignalTimestamp(raw);raw=stamp.text;
+ // "market", "@ market", "cmp", "mkt" all mean a market entry, written like "now".
+ raw=raw.replace(/(?<![A-Z0-9_])(?:@\s*|AT\s+)?(?:CMP|MKT|MARKET(?:\s+PRICE)?|NOW)(?![A-Z0-9_])/gi,' NOW ');
  const maxAge=Number.isFinite(options.maxAgeMs)&&options.maxAgeMs>0?options.maxAgeMs:SIGNAL_MAX_AGE_DEFAULT_MS;
  // Minute precision in the stamp, so allow one extra minute.
  if(stamp.time!=null&&nowMs-stamp.time>maxAge+60_000)return {ok:false,reason:'STALE_SIGNAL'};
@@ -138,6 +184,7 @@ export function parseTelegramTrade(text,nowMs=Date.now(),options={}){
  }
  if(!/(?:^|\s)(?:LOT|LOTS|VOLUME|لات|حجم)(?=$|[\s:=])/i.test(raw)&&Number.isFinite(options.defaultLots)&&options.defaultLots>0)raw+='\nLOT: '+options.defaultLots;
  raw=canonicalTargetLabels(raw);
+ const distances=extractDistanceLevels(raw);if(distances.error)return {ok:false,reason:distances.error};raw=distances.text;
  const lists=expandTargetLists(raw);if(lists.error)return {ok:false,reason:lists.error};raw=lists.text;
  const plainTargets=[...raw.matchAll(/(?:^|[^A-Z0-9])(?:TP|TARGET|هدف)(?![0-9A-Z])\s*[:=@]?\s*([0-9]+(?:\.[0-9]+)?)/gi)];
  if(plainTargets.length){if(plainTargets.length>3)return {ok:false,reason:'TOO_MANY_TARGETS_REQUIRES_REVIEW'};if(/\bTP\s*[123]\s*[:=]/i.test(raw))return {ok:false,reason:'MIXED_TARGET_LABELS_REQUIRES_REVIEW'};let n=0;raw=raw.replace(/(^|[^A-Z0-9])(?:TP|TARGET|هدف)(?![0-9A-Z])\s*[:=@]?\s*(?=[0-9])/gi,(all,pre)=>pre+'TP'+(++n)+': ');}
@@ -165,24 +212,57 @@ export function parseTelegramTrade(text,nowMs=Date.now(),options={}){
  if(tp3.error)return {ok:false,reason:tp3.error};
  if(tp3.value!=null&&tp2.value==null)return {ok:false,reason:'TP_SEQUENCE_GAP'};
 
- const tps=[tp1.value,tp2.value,tp3.value].filter(v=>v!=null);
- if(new Set(tps).size!==tps.length)return {ok:false,reason:'DUPLICATE_TAKE_PROFIT_PRICE'};
- if(tps.some((v,i)=>i>0&&(dirs[0]==='BUY'?v<=tps[i-1]:v>=tps[i-1])))return {ok:false,reason:'INVALID_TARGET_ORDER'};
+ const side=dirs[0],buy=side==='BUY';
+ // Map placeholders back: a level is either an absolute price or a distance offset.
+ const pip=pipSize(symbol,options.pipSizes);
+ const offsetOf=v=>{const i=offsetIndex(v);if(i<0)return null;const o=distances.offsets[i];if(!o||!POSITIVE(o.value))return {invalid:true};return o.unit==='pips'?{value:o.value,unit:'pips',pip,price:+(o.value*pip).toFixed(10)}:{value:o.value,unit:'points'};};
+ const slOffset=offsetOf(sl.value);
+ if(slOffset?.invalid)return {ok:false,reason:'INVALID_STOP_LOSS'};
+ const rawTps=[tp1.value,tp2.value,tp3.value].filter(v=>v!=null);
+ const tpOffsets=rawTps.map(offsetOf);
+ if(tpOffsets.some(o=>o?.invalid))return {ok:false,reason:'INVALID_TP1'};
+ const stopLoss=slOffset?null:sl.value;
+ const tps=rawTps.map((v,i)=>tpOffsets[i]?null:v);
+ const absTps=tps.filter(v=>v!=null);
+ if(new Set(absTps).size!==absTps.length)return {ok:false,reason:'DUPLICATE_TAKE_PROFIT_PRICE'};
+ for(const unit of ['pips','points']){const d=tpOffsets.filter(o=>o?.unit===unit).map(o=>o.value);if(new Set(d).size!==d.length)return {ok:false,reason:'DUPLICATE_TAKE_PROFIT_PRICE'};if(d.some((v,i)=>i>0&&v<=d[i-1]))return {ok:false,reason:'INVALID_TARGET_ORDER'};}
+ if(absTps.some((v,i)=>i>0&&(buy?v<=absTps[i-1]:v>=absTps[i-1])))return {ok:false,reason:'INVALID_TARGET_ORDER'};
 
  const entry=oneField(raw.replace(/@\s*(\d+(?:\.\d+)?)/g,' ENTRY: $1'),'ENTRY\\s*PRICE|ENTRY|PRICE|قیمت\\s*ورود|ورود|سعر\\s*الدخول',{code:'REFERENCE_PRICE'});
  if(entry.error)return {ok:false,reason:entry.error};
+ if(offsetIndex(entry.value)>=0)return {ok:false,reason:'INVALID_REFERENCE_PRICE'};
  if(range&&entry.value!=null)return {ok:false,reason:'AMBIGUOUS_ENTRY'};
 
+ const hasOffsets=!!slOffset||tpOffsets.some(Boolean);
+ const order={type:'MARKET',volume:{mode:'FIXED_LOTS',value:volume.value},stop_loss:stopLoss,take_profits:tps,...(entry.value!=null?{reference_price:entry.value}:{}),...(range?{entry_range:{min:range.min,max:range.max}}:{}),
+  ...(slOffset?{stop_loss_distance:slOffset}:{}),...(tpOffsets.some(Boolean)?{take_profit_distances:tpOffsets}:{})};
+
+ // Unit safety: a bare number that cannot be a price for this signal is refused.
+ const levelList=[{label:'SL',value:stopLoss},...tps.map((v,i)=>({label:'TP'+(tps.length>1?i+1:''),value:v}))];
+ const midEntry=range?(range.min+range.max)/2:entry.value;
+ const odd=implausibleLevels(levelList,midEntry,pip);
+ if(odd.length)return {ok:false,reason:'LEVEL_LOOKS_LIKE_PIPS',detail:odd.map(l=>l.label+' '+fmtLevel(l.value)).join(', ')};
+
  // Geometry: BUY needs SL below and every TP above the whole entry; SELL mirrors it.
+ // A pip offset is measured from the fill, so against a zone it must clear the whole zone.
  const low=range?range.min:entry.value,high=range?range.max:entry.value;
  if(low!=null){
-  if(dirs[0]==='BUY'&&(sl.value>=low||tps.some(x=>x<=high)))return {ok:false,reason:'INVALID_PRICE_GEOMETRY'};
-  if(dirs[0]==='SELL'&&(sl.value<=high||tps.some(x=>x>=low)))return {ok:false,reason:'INVALID_PRICE_GEOMETRY'};
+  if(stopLoss!=null&&(buy?stopLoss>=low:stopLoss<=high))return {ok:false,reason:'INVALID_PRICE_GEOMETRY'};
+  if(absTps.some(x=>buy?x<=high:x>=low))return {ok:false,reason:'INVALID_PRICE_GEOMETRY'};
+  const width=high-low,offs=[slOffset,...tpOffsets].filter(o=>o?.unit==='pips');
+  if(offs.some(o=>o.price<=width))return {ok:false,reason:'INVALID_PRICE_GEOMETRY'};
+  if(offs.some(o=>o.price/midEntry>LEVEL_MAX_DEVIATION))return {ok:false,reason:'DISTANCE_TOO_LARGE'};
+  if(hasOffsets){
+   const approx=approximateLevels(side,order).take_profits;
+   const known=approx.filter(v=>v!=null);
+   if(new Set(known).size!==known.length)return {ok:false,reason:'DUPLICATE_TAKE_PROFIT_PRICE'};
+   if(known.some((v,i)=>i>0&&(buy?v<=known[i-1]:v>=known[i-1])))return {ok:false,reason:'INVALID_TARGET_ORDER'};
+  }
  }
 
  return {ok:true,signal:{
   action:'OPEN',side:dirs[0],symbol,
-  order:{type:'MARKET',volume:{mode:'FIXED_LOTS',value:volume.value},stop_loss:sl.value,take_profits:tps,...(entry.value!=null?{reference_price:entry.value}:{}),...(range?{entry_range:{min:range.min,max:range.max}}:{})},
+  order,
   occurred_at:new Date(nowMs).toISOString(),
   expires_at:new Date(nowMs+60_000).toISOString()
  },...(stamp.time!=null?{signal_time:new Date(stamp.time).toISOString()}:{})};

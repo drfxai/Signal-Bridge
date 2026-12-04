@@ -60,6 +60,10 @@ The current release must not:
 - monitor a personal account;
 - expose an MTProto backend endpoint.
 
+## Short forms: pips and points
+
+`Gold buy now sl 30 pips tp 3761`, `sl30pips`, `tp2 60p`, `tp 30/60/90 pips`, `sl 300 points` are read as distances from the real fill, converted by the EA at order time. See [`PIP_DISTANCE_SLTP.md`](PIP_DISTANCE_SLTP.md) for units, pip sizes and the safety rules.
+
 ## Safety
 
 Telegram messages never go straight to a broker. They enter the same canonical validation, persistence, risk and MT5 execution pipeline as TradingView.

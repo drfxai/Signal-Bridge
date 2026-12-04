@@ -1,3 +1,4 @@
+import {levelDetail} from '../../worker/src/pip-size.mjs';
 // Human feedback for Telegram -> MT5 routing: what was recognized, or exactly why not.
 const fmt=v=>Number.isFinite(v)?String(+v.toFixed(5)):'?';
 const T={
@@ -21,7 +22,10 @@ const T={
    IMAGE_LOW_CONFIDENCE:'The chart levels do not match the caption (side or stated R:R). Nothing was executed; add the levels as text.',
    EDIT_CHANGES_SIDE_OR_SYMBOL:'An edit cannot change side or symbol of an open trade.',
    EDIT_TRADE_NOT_OPEN:'The edited signal has no open trade to update.',
-   EDITED_MESSAGE_REQUIRES_REVIEW:'Edited messages update SL/TP only for a trade this bot opened.'
+   EDITED_MESSAGE_REQUIRES_REVIEW:'Edited messages update SL/TP only for a trade this bot opened.',
+   LEVEL_LOOKS_LIKE_PIPS:'This looks like pips, not a price. Write it with a unit (sl 30 pips, tp 50 pips) or as a full price.',
+   DISTANCE_TOO_LARGE:'A pip distance is too far from the entry. Check the number of pips.',
+   EDIT_DISTANCE_REQUIRES_PRICE:'Edits move SL/TP to prices. Write the new SL/TP as prices, not pips.'
   },
   generic:'Include BUY/SELL, symbol, one entry or entry zone, SL and TP1-TP3.'},
  fa:{recognized:'شناسایی شد',entry:'ورود',market:'قیمت بازار',notExecuted:'سیگنال اجرا نشد',managed:'مدیریت',status:'وضعیت',source:'خوانده‌شده از',image:'تصویر چارت',caption:'کپشن',
@@ -41,7 +45,10 @@ const T={
    IMAGE_CAPTION_MISMATCH:'کپشن و تصویر با هم مغایرت دارند. چیزی اجرا نشد.',
    IMAGE_LOW_CONFIDENCE:'سطوح چارت با کپشن (جهت یا نسبت ریسک به ریوارد) جور نیست. چیزی اجرا نشد؛ سطوح را به‌صورت متن بفرستید.',
    EDIT_CHANGES_SIDE_OR_SYMBOL:'ویرایش نمی‌تواند جهت یا نماد معامله باز را تغییر دهد.',
-   EDIT_TRADE_NOT_OPEN:'برای این سیگنال ویرایش‌شده معامله بازی وجود ندارد.'
+   EDIT_TRADE_NOT_OPEN:'برای این سیگنال ویرایش‌شده معامله بازی وجود ندارد.',
+   LEVEL_LOOKS_LIKE_PIPS:'این عدد شبیه پیپ است نه قیمت. با واحد بنویسید (sl 30 pips یا حد ضرر ۳۰ پیپ) یا قیمت کامل بدهید.',
+   DISTANCE_TOO_LARGE:'فاصلهٔ پیپ از نقطهٔ ورود بیش از حد است. تعداد پیپ را بررسی کنید.',
+   EDIT_DISTANCE_REQUIRES_PRICE:'ویرایش، حد ضرر/تارگت را به قیمت جابه‌جا می‌کند. قیمت بنویسید نه پیپ.'
   },
   generic:'خرید/فروش، نماد، یک ورود یا محدودهٔ ورود، حد ضرر و TP1 تا TP3 را بنویسید.'}
 };
@@ -56,11 +63,15 @@ export function describeSignal(signal,locale){
   return t.managed+': '+ev+value+levels;
  }
  const entry=o.entry_range?fmt(o.entry_range.min)+'–'+fmt(o.entry_range.max):o.reference_price?fmt(o.reference_price):t.market;
- return t.recognized+': '+signal.side+' '+signal.symbol+'\n'+t.entry+' '+entry+' · SL '+fmt(o.stop_loss)+'\nTP '+(o.take_profits||[]).map(fmt).join(' / ');
+ const offs=o.take_profit_distances||[];
+ const sl=levelDetail(o.stop_loss,o.stop_loss_distance,signal.side,'SL');
+ const tps=(o.take_profits||[]).map((v,i)=>levelDetail(v,offs[i],signal.side,'TP'));
+ return t.recognized+': '+signal.side+' '+signal.symbol+'\n'+t.entry+' '+entry+' · SL '+sl+'\nTP '+tps.join(' / ');
 }
 export function rejectionText(reason,locale,detail){
  const t=T[lang(locale)];const code=String(reason||'UNKNOWN');
  const hint=t.hint[code]||T.en.hint[code]||t.generic;
- return t.notExecuted+' · '+code+(detail?' ('+String(detail).slice(0,80)+')':'')+'\n'+hint;
+ const lead=code==='LEVEL_LOOKS_LIKE_PIPS'&&detail?String(detail).slice(0,80)+': ':'';
+ return t.notExecuted+' · '+code+(detail?' ('+String(detail).slice(0,80)+')':'')+'\n'+lead+hint;
 }
 export function sourceLine(kind,locale){const t=T[lang(locale)];return kind?t.source+': '+(kind==='image'?t.image:t.caption):'';}

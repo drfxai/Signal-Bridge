@@ -6,6 +6,7 @@ import {confirmWindowSeconds,mismatchConfirmEnabled,parseConfirmCallback,statedR
 import {describeSignal,rejectionText,sourceLine} from './signal-feedback.mjs';
 import {createAndDispatch} from '../../worker/src/command.mjs';
 import {executionSettingsFromRow} from '../../worker/src/member-policy.mjs';
+import {pipSizesFromEnv,hasDistanceLevels} from '../../worker/src/pip-size.mjs';
 export function telegramSignalText(signal,id){const o=signal.order||{};return ['DrFX SignalBridge',signal.side+' '+signal.symbol,'LOT: '+(o.volume?.value??''),...(o.reference_price?['ENTRY: '+o.reference_price]:[]),'SL: '+o.stop_loss,...(o.take_profits||[]).map((v,i)=>'TP'+(i+1)+': '+v),'Signal ID: '+id,'Source: TradingView'].join('\n');}
 export async function relayTradingView(req,env){
  const token=(req.headers.get('authorization')||'').replace(/^Bearer /,'');if(!/^[A-Za-z0-9_-]{43}$/.test(token))return Response.json({error:'UNAUTHORIZED'},{status:401});
@@ -108,7 +109,7 @@ export async function routeTelegramSignal(update,env,ctx){
    // Acknowledge only after the command reached the hub (or was stored for replay).
    await later(async()=>{
     const lang=await locale(),status='Status: '+dispatched.status+(dispatched.reason?' · '+dispatched.reason:'');
-    await feedback([describeSignal(signal,lang),sourceLine(origin,lang),status,'Execution is confirmed only by an EA/broker receipt in your Daily view.'].filter(Boolean).join('\n'),signal);
+    await feedback([describeSignal(signal,lang),sourceLine(origin,lang),status,dispatched.reason==='EA_UPDATE_REQUIRED'?'Your EA needs an update for this signal: download the latest SignalBridge EA from Setup.':'','Execution is confirmed only by an EA/broker receipt in your Daily view.'].filter(Boolean).join('\n'),signal);
    });
   };
 
@@ -120,8 +121,10 @@ export async function routeTelegramSignal(update,env,ctx){
    if(!telegramMessageFresh({date:msg.edit_date},now,windowSeconds)){await reject('STALE_SIGNAL',null,editRef);return;}
    if(!OPEN_TRADE_STATES.has(prior.status)){await reject('EDIT_TRADE_NOT_OPEN',prior.status,editRef);return;}
    const before=JSON.parse(prior.payload_json);
-   const next=msg.text?parseSignalMessage(msg.text,now,{defaultLots:row.default_lots,maxAgeMs:7*86400_000}):{ok:false,reason:'EDITED_MESSAGE_REQUIRES_REVIEW'};
-   if(!next.ok){await reject(next.reason,null,editRef);return;}
+   const next=msg.text?parseSignalMessage(msg.text,now,{defaultLots:row.default_lots,maxAgeMs:7*86400_000,pipSizes:pipSizesFromEnv(env)}):{ok:false,reason:'EDITED_MESSAGE_REQUIRES_REVIEW'};
+   if(!next.ok){await reject(next.reason,next.detail,editRef);return;}
+   // An edit moves an open trade to new prices; a pip distance has no fill to measure from here.
+   if(hasDistanceLevels(next.signal.order)){await reject('EDIT_DISTANCE_REQUIRES_PRICE',null,editRef);return;}
    const canonicalSymbol=before.broker_symbol&&next.signal.symbol==='XAUUSD'?before.symbol:next.signal.symbol;
    if(next.signal.side!==before.side||canonicalSymbol!==before.symbol){await reject('EDIT_CHANGES_SIDE_OR_SYMBOL',null,editRef);return;}
    const o=next.signal.order,b=before.order||{};
@@ -158,7 +161,7 @@ export async function routeTelegramSignal(update,env,ctx){
 
   if(!telegramMessageFresh(msg,now,windowSeconds)){await reject('STALE_SIGNAL');return;}
   const confirmOn=mismatchConfirmEnabled(row),crossCheck=env.TELEGRAM_IMAGE_CROSSCHECK!=='off';
-  const options={defaultLots:row.default_lots,maxAgeMs:windowSeconds*1000};
+  const options={defaultLots:row.default_lots,maxAgeMs:windowSeconds*1000,pipSizes:pipSizesFromEnv(env)};
   const fromCaption=msg.text?parseSignalMessage(msg.text,now,options):null;
   let parsed,origin=null;
   if(imageRef&&fromCaption?.ok){

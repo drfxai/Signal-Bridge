@@ -5,8 +5,8 @@
 #property copyright "DrFXAi"
 #property link      "https://github.com/drfxai/Signal-Bridge"
 #property strict
-#property version   "0.320"
-#property description "SignalBridge EA v0.32.0: image signal confirmation and lower Telegram-to-MT5 latency."
+#property version   "0.330"
+#property description "SignalBridge EA v0.33.0: SL/TP written as pips or points, converted against the real entry."
 #property description "Signals remain DEMO-only. Explicitly confirmed, opt-in account-bound LIVE tests are supported."
 #property description "Enter your private activation code in the first EA input. No compilation required for EX5 users."
 
@@ -168,7 +168,7 @@ void DisconnectCloud(){if(g_socket!=INVALID_HANDLE){SocketClose(g_socket);g_sock
 bool WsHandshake(){
  uchar nonce[];ArrayResize(nonce,16);for(int i=0;i<16;i++)nonce[i]=(uchar)(MathRand()&255);
  string key=Base64(nonce,16);
- string req="GET "+InpCloudPath+" HTTP/1.1\r\nHost: "+InpCloudHost+"\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: "+key+"\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: signalbridge-ea-v1, sb-token."+InpActivationCode+"\r\nUser-Agent: DrFX-SignalBridge-EA/0.32.0\r\n\r\n";
+ string req="GET "+InpCloudPath+" HTTP/1.1\r\nHost: "+InpCloudHost+"\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: "+key+"\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: signalbridge-ea-v1, sb-token."+InpActivationCode+"\r\nUser-Agent: DrFX-SignalBridge-EA/0.33.0\r\n\r\n";
  if(!TlsSendString(req))return false;
  uchar pending[];ulong until=GetTickCount64()+5000;
  while(GetTickCount64()<until&&!IsStopped()){
@@ -340,7 +340,7 @@ string ReportTelemetry(){RefreshReport();return "|"+N64(g_reportSignals)+"|"+N64
 #include "DealHistory.mqh"
 
 string TestCapabilities(){
- string deal=InpEnableDealHistory?",broker-symbol-v1,deal-history-v1,entry-range-v1,manage-v2":",broker-symbol-v1,entry-range-v1,manage-v2";
+ string deal=InpEnableDealHistory?",broker-symbol-v1,deal-history-v1,entry-range-v1,manage-v2,pip-distance-v1":",broker-symbol-v1,entry-range-v1,manage-v2,pip-distance-v1";
  if(g_testLock==INVALID_HANDLE||!InpEnableConnectionTest||g_testCorrupt)return "risk-v1,test-config-v1"+deal;
  if(AccountMode()=="DEMO"&&InpEnableDemoExecution)return "timed-test-v1,timed-test-v2,test-config-v1,risk-v1,exit-policy-v1,reports-v1"+deal;
  if(AccountMode()=="LIVE"&&InpEnableLiveConnectionTest)return "live-test-v2,test-config-v1,risk-v1,exit-policy-v1,reports-v1"+deal;
@@ -680,7 +680,35 @@ void HandlePendingManage(string id,string mode,string event,string tag,ulong ord
  Receipt(id,"BROKER_REJECTED",N64((long)order),rc,"modify pending "+trade.ResultRetcodeDescription());
 }
 
-void HandleOpen(string id,string mode,string side,string requested,string tag,string volumeMode,double volumeValue,double referencePrice,double sl,double tp1,double tp2,double tp3,long expiresMs,bool exactGoldSymbol,string commentDetail,double entryMin,double entryMax){
+// ---- SL/TP written as pips or points (pip-distance-v1) ----
+// The bridge sends a pip offset as its price distance ("3") and a point offset as
+// broker points ("30pt"); "0" or empty means the level is an absolute price.
+#define SB_MAX_LEVEL_DISTANCE_PCT 50.0
+double SignalOffset(string sym,string raw){
+ if(raw==""||raw=="0")return 0;
+ int k=StringFind(raw,"pt");double point=SymbolInfoDouble(sym,SYMBOL_POINT);
+ if(k>0){double n=StringToDouble(StringSubstr(raw,0,k));return (n>0&&point>0)?n*point:-1;}
+ double v=StringToDouble(raw);return v>0?v:-1;
+}
+// Converts offsets against the real entry: the live Bid/Ask for a market fill, or the
+// zone LIMIT price. Returns "" on success or the rejection reason.
+string ApplySignalOffsets(string sym,bool buy,double current,double entryMin,double entryMax,string slOff,string tp1Off,string tp2Off,string tp3Off,double &sl,double &tp1,double &tp2,double &tp3){
+ if((slOff==""||slOff=="0")&&(tp1Off==""||tp1Off=="0")&&(tp2Off==""||tp2Off=="0")&&(tp3Off==""||tp3Off=="0"))return "";
+ double dSl=SignalOffset(sym,slOff),d1=SignalOffset(sym,tp1Off),d2=SignalOffset(sym,tp2Off),d3=SignalOffset(sym,tp3Off);
+ if(dSl<0||d1<0||d2<0||d3<0)return "invalid pip/point distance";
+ if((dSl>0&&sl>0)||(d1>0&&tp1>0)||(d2>0&&tp2>0)||(d3>0&&tp3>0))return "level given both as price and as distance";
+ double zoneLimit=0;string zoneReason="";int plan=EntryZonePlan(sym,buy,current,entryMin,entryMax,zoneLimit,zoneReason);if(plan<0)return zoneReason;
+ double base=(plan==1)?zoneLimit:current,dir=buy?1.0:-1.0;int digits=(int)SymbolInfoInteger(sym,SYMBOL_DIGITS);
+ if(dSl>0)sl=NormalizeDouble(base-dir*dSl,digits);
+ if(d1>0)tp1=NormalizeDouble(base+dir*d1,digits);
+ if(d2>0)tp2=NormalizeDouble(base+dir*d2,digits);
+ if(d3>0)tp3=NormalizeDouble(base+dir*d3,digits);
+ return "";
+}
+// A level more than SB_MAX_LEVEL_DISTANCE_PCT away from the live price is a unit
+// mistake ("SL 30" meant 30 pips), never a stop.
+bool LevelPlausible(double level,double current){return level<=0||(current>0&&MathAbs(level-current)/current*100.0<=SB_MAX_LEVEL_DISTANCE_PCT);}
+void HandleOpen(string id,string mode,string side,string requested,string tag,string volumeMode,double volumeValue,double referencePrice,double sl,double tp1,double tp2,double tp3,long expiresMs,bool exactGoldSymbol,string commentDetail,double entryMin,double entryMax,string slOff,string tp1Off,string tp2Off,string tp3Off){
  if(expiresMs>0&&(long)TimeGMT()*1000>expiresMs){Receipt(id,"EXPIRED","",0,"command expired");return;}
  if(side!="BUY"&&side!="SELL"){Receipt(id,"REJECTED","",0,"invalid side");return;}
  // Older bridges repeated the last target into empty slots; a repeated level is not a new target.
@@ -691,6 +719,9 @@ void HandleOpen(string id,string mode,string side,string requested,string tag,st
   if(BrokerGoldSymbolValid(requested))sym=requested;
  }else sym=ResolveSymbol(requested);
  if(sym==""){Receipt(id,"REJECTED","",0,exactGoldSymbol?"GOLD_BROKER_SYMBOL_INVALID: check the exact XAU/USD symbol in Market Watch":"symbol not found");return;}bool buy=(side=="BUY");MqlTick tick;if(!SymbolInfoTick(sym,tick)){Receipt(id,"REJECTED","",0,"no broker quote");return;}double current=buy?tick.ask:tick.bid;
+ string offsetReason=ApplySignalOffsets(sym,buy,current,entryMin,entryMax,slOff,tp1Off,tp2Off,tp3Off,sl,tp1,tp2,tp3);if(offsetReason!=""){Receipt(id,"REJECTED","",0,offsetReason);return;}
+ if(sl<=0){Receipt(id,"REJECTED","",0,"stop loss missing");return;}
+ if(!LevelPlausible(sl,current)||!LevelPlausible(tp1,current)||!LevelPlausible(tp2,current)||!LevelPlausible(tp3,current)){Receipt(id,"REJECTED","",0,"SL/TP is not a price near the market (pips written as a price?)");return;}
  // Re-validate at execution time: price must not already be past SL or any target.
  if(sl>0&&(buy?current<=sl:current>=sl)){Receipt(id,"REJECTED","",0,"price already beyond SL before entry");return;}
  double targetLevels[3];targetLevels[0]=tp1;targetLevels[1]=tp2;targetLevels[2]=tp3;double previous=current;for(int targetIndex=0;targetIndex<3;targetIndex++){double target=targetLevels[targetIndex];if(target<=0)continue;if(buy?target<=previous:target>=previous){Receipt(id,"REJECTED","",0,"target order invalid or target crossed before entry");return;}previous=target;}if(referencePrice>0&&MathAbs(current-referencePrice)/referencePrice*100.0>InpMaxPriceDeviationPct){Receipt(id,"REJECTED","",0,"price deviation too large");return;}
@@ -854,7 +885,8 @@ void HandleCommand(string &parts[]){
  if(action=="TEST"){HandleTimedTest(id,mode,side,requested,tag,volumeValue,expiresMs,ArraySize(parts)>18?parts[18]:"",ArraySize(parts)>19?parts[19]:"",ArraySize(parts)>20?parts[20]:"");return;}
  if(TimedTestActive()){Receipt(id,"REJECTED","",0,"connection test recovery in progress");return;}
  double entryMin=ArraySize(parts)>29?StringToDouble(parts[28]):0,entryMax=ArraySize(parts)>29?StringToDouble(parts[29]):0,manageValue=ArraySize(parts)>30?StringToDouble(parts[30]):0;
- if(action=="OPEN"){HandleOpen(id,mode,side,requested,tag,volumeMode,volumeValue,referencePrice,sl,tp1,tp2,tp3,expiresMs,ArraySize(parts)>26&&parts[26]=="EXACT_SYMBOL",ArraySize(parts)>27?parts[27]:"",entryMin,entryMax);return;}if(action=="MANAGE"){HandleManage(id,mode,event,tag,sl,tp1,tp2,tp3,manageValue);return;}Receipt(id,"REJECTED","",0,"unsupported command action");
+ string slOff=ArraySize(parts)>31?parts[31]:"",tp1Off=ArraySize(parts)>32?parts[32]:"",tp2Off=ArraySize(parts)>33?parts[33]:"",tp3Off=ArraySize(parts)>34?parts[34]:"";
+ if(action=="OPEN"){HandleOpen(id,mode,side,requested,tag,volumeMode,volumeValue,referencePrice,sl,tp1,tp2,tp3,expiresMs,ArraySize(parts)>26&&parts[26]=="EXACT_SYMBOL",ArraySize(parts)>27?parts[27]:"",entryMin,entryMax,slOff,tp1Off,tp2Off,tp3Off);return;}if(action=="MANAGE"){HandleManage(id,mode,event,tag,sl,tp1,tp2,tp3,manageValue);return;}Receipt(id,"REJECTED","",0,"unsupported command action");
 }
 void ProcessLine(string line){
  string p[];ushort sep=StringGetCharacter("|",0);int n=StringSplit(line,sep,p);if(n<=0)return;
@@ -1457,7 +1489,7 @@ void OnChartEvent(const int id,const long &lparam,const double &dparam,const str
    if(id==CHARTEVENT_CHART_CHANGE&&g_sbReady)PanelPlace((int)g_hCur);
   }
 
-int OnInit(){if(InpPartialPercent<=0||InpPartialPercent>=100||InpBreakEvenBufferPoints<0||(InpTP1Action!=SB_EXIT_CLOSE&&InpTP2Action!=SB_EXIT_CLOSE&&InpTP3Action!=SB_EXIT_CLOSE)||InpDefaultLots<=0||InpDefaultLots>InpMaxLot||(InpEnableDailyDrawdown&&(InpDailyDrawdownPercent<=0||InpDailyDrawdownPercent>100))||InpTestSymbol==""){Print("SignalBridge: invalid lot, symbol or daily drawdown input");return INIT_PARAMETERS_INCORRECT;}RiskInit();DealCursorLoad();LoadPolicyDefaults();RiskCheck();RecoverClosedTargets();MathSrand((int)(GetTickCount64()^(ulong)AccountInfoInteger(ACCOUNT_LOGIN)));Print("SignalBridge EA v0.32.0 starting. Account: ",AccountMode(),"; server: ",InpCloudHost," (no secret printed).");if(!ValidActivationCode(InpActivationCode)){g_connStage=InpActivationCode==""?"ACTIVATION CODE REQUIRED":"INVALID ACTIVATION CODE";Print("SignalBridge: activation code missing or invalid; obtain a 43-character code from your DrFX client portal.");}if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO)Print("SignalBridge: non-DEMO account detected. Automatic signal execution remains DEMO-only; LIVE tests require explicit opt-in.");g_compact=InpCompact;PendingLoad();ReceiptLoad();g_testLock=FileOpen(TimedTestFile()+".lock",FILE_COMMON|FILE_READ|FILE_WRITE|FILE_BIN);if(g_testLock!=INVALID_HANDLE)LoadTimedTest();trade.SetExpertMagicNumber(InpMagic);trade.SetDeviationInPoints(InpSlippagePoints);trade.LogLevel(LOG_LEVEL_ERRORS);int ms=InpTimerMs;if(ms<20)ms=20;if(ms>1000)ms=1000;if(!EventSetMillisecondTimer(ms)){PrintFormat("SignalBridge: timer initialization failed (%d)",GetLastError());return INIT_FAILED;}CloseTimedTest();if(!TimedTestActive())EnsureCloud();RenderPanel();return INIT_SUCCEEDED;}
+int OnInit(){if(InpPartialPercent<=0||InpPartialPercent>=100||InpBreakEvenBufferPoints<0||(InpTP1Action!=SB_EXIT_CLOSE&&InpTP2Action!=SB_EXIT_CLOSE&&InpTP3Action!=SB_EXIT_CLOSE)||InpDefaultLots<=0||InpDefaultLots>InpMaxLot||(InpEnableDailyDrawdown&&(InpDailyDrawdownPercent<=0||InpDailyDrawdownPercent>100))||InpTestSymbol==""){Print("SignalBridge: invalid lot, symbol or daily drawdown input");return INIT_PARAMETERS_INCORRECT;}RiskInit();DealCursorLoad();LoadPolicyDefaults();RiskCheck();RecoverClosedTargets();MathSrand((int)(GetTickCount64()^(ulong)AccountInfoInteger(ACCOUNT_LOGIN)));Print("SignalBridge EA v0.33.0 starting. Account: ",AccountMode(),"; server: ",InpCloudHost," (no secret printed).");if(!ValidActivationCode(InpActivationCode)){g_connStage=InpActivationCode==""?"ACTIVATION CODE REQUIRED":"INVALID ACTIVATION CODE";Print("SignalBridge: activation code missing or invalid; obtain a 43-character code from your DrFX client portal.");}if(AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO)Print("SignalBridge: non-DEMO account detected. Automatic signal execution remains DEMO-only; LIVE tests require explicit opt-in.");g_compact=InpCompact;PendingLoad();ReceiptLoad();g_testLock=FileOpen(TimedTestFile()+".lock",FILE_COMMON|FILE_READ|FILE_WRITE|FILE_BIN);if(g_testLock!=INVALID_HANDLE)LoadTimedTest();trade.SetExpertMagicNumber(InpMagic);trade.SetDeviationInPoints(InpSlippagePoints);trade.LogLevel(LOG_LEVEL_ERRORS);int ms=InpTimerMs;if(ms<20)ms=20;if(ms>1000)ms=1000;if(!EventSetMillisecondTimer(ms)){PrintFormat("SignalBridge: timer initialization failed (%d)",GetLastError());return INIT_FAILED;}CloseTimedTest();if(!TimedTestActive())EnsureCloud();RenderPanel();return INIT_SUCCEEDED;}
 void OnDeinit(const int reason){EventKillTimer();PanelDestroy();if(g_testLock!=INVALID_HANDLE){FileClose(g_testLock);g_testLock=INVALID_HANDLE;}DisconnectCloud();DeletePanel();ChartRedraw(0);}
 // Commands are pushed over the EA WebSocket; reading them on each tick as well as on the
 // timer lets a busy symbol pick a new signal up without waiting for the next timer event.
