@@ -40,7 +40,7 @@ export function makeCommand({tenantId,agentId,sourceType,sourceRef,signal,mode,c
   correlation_id:String(signal.correlation_id||signal.external_signal_id||commandId),
   correlation_tag:correlationTag(signal.correlation_id||signal.external_signal_id||commandId),
   execution_mode:mode==='test_execute'&&signal.action!=='TEST'?'dry_run':normalizeExecutionMode(mode),action:signal.action,test_account:signal.test_account||null,
-  exit_policy:signal.exit_policy||null,management_event:signal.management_event||null,side:signal.side||null,symbol:signal.broker_symbol||signal.symbol||null,order:signal.order||null,
+  exit_policy:signal.exit_policy||null,management_event:signal.management_event||null,...(signal.management_value!=null?{management_value:signal.management_value}:{}),side:signal.side||null,symbol:signal.broker_symbol||signal.symbol||null,order:signal.order||null,
   ...(signal.broker_symbol?{broker_symbol:signal.broker_symbol}:{}),
   occurred_at:signal.occurred_at||new Date().toISOString(),expires_at:signal.expires_at||null};
 }

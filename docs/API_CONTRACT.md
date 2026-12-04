@@ -1,5 +1,5 @@
 # SignalBridge — Integration Contract
-Updated: 2026-10-31. This is an integration guide, not a promise that every historical design endpoint is deployed.
+Updated: 2026-12-04. This is an integration guide, not a promise that every historical design endpoint is deployed.
 
 ## Trust boundary
 - TradingView alerts use a unique private webhook token; never put broker credentials in alert bodies.
@@ -28,6 +28,36 @@ The authoritative public contracts are the current Worker routers in `worker/src
   "tp2": 2520.0
 }
 ```
+
+### Entry zones (`order.entry_range`)
+Canonical signals may carry an optional entry zone instead of a single `reference_price`:
+
+```json
+{"order":{"type":"MARKET","volume":{"mode":"FIXED_LOTS","value":0.01},
+ "stop_loss":3654,"take_profits":[3635,3629,3609],
+ "entry_range":{"min":3639,"max":3649}}}
+```
+
+Validation (`validateEntryRange` in `worker/src/validate.mjs`, mirrored by the Telegram parser):
+- `min < max`, both positive, width at most 2% of `min` (`ENTRY_RANGE_TOO_WIDE` otherwise);
+- `entry_range` and `reference_price` are mutually exclusive (`AMBIGUOUS_ENTRY`);
+- geometry is checked against **both** edges — BUY: SL below `min` and every TP above `max`; SELL: SL above `max` and every TP below `min` (`INVALID_PRICE_GEOMETRY`).
+
+MT5 behaviour (EA capability `entry-range-v1`; older EAs never receive zone commands — the hub answers `EA_UPDATE_REQUIRED`):
+- live price (Ask for BUY, Bid for SELL) inside the zone → market order;
+- BUY above / SELL below the zone → BUY/SELL LIMIT at the nearer edge, expiring after `InpLimitExpiryMinutes` (default 30; broker expiry when supported, otherwise a local cancel), only if SL/TP are still valid for the limit price; within `InpSlippagePoints` of the edge it fills at market;
+- price beyond the zone toward the stop, too far from it (`InpMaxPriceDeviationPct`), or already past SL or any TP → rejected with a receipt (`ENTRY_ZONE_PASSED`, `ENTRY_ZONE_TOO_FAR`, …);
+- a LIMIT that expires unfilled reports `EXPIRED`.
+
+### Telegram signals
+- **Freshness:** a message is accepted while both `message.date` and, for forwards, `forward_origin.date` are inside the member's window (`member_signal_settings.signal_max_age_seconds`; default 600 s, clamped to 60–1800 s; settable through `/api/member/settings`). A provider timestamp line such as `04 Dec 2026, 12:56 Dubai` is only an extra staleness check (fixed-offset zones only) and is never read as a price. Older signals → `STALE_SIGNAL` review. The EA re-validates live price at execution.
+- **Images:** a photo or image document with a parseable caption uses the caption. Without one, the image (≤ 4 MB) is transcribed by the Workers AI binding `AI` (model `TELEGRAM_OCR_MODEL`, default `@cf/meta/llama-4-scout-17b-16e-instruct`) and the transcription goes through the same parser and validators; image-only signals must carry an explicit entry. No binding, unreadable text, oversize, or no entry → `IMAGE_UNREADABLE`. When both caption and image parse but disagree on side, symbol, SL or TPs → `IMAGE_CAPTION_MISMATCH`. Set `TELEGRAM_IMAGE_CROSSCHECK=off` to skip the cross-check.
+- **Reply management** (reply to the signal message): `TP1/TP2/TP3 hit`, `SL hit`, `close` / `close all`, `move SL to BE` / `risk free` / `ریسک فری` → `BE`, `close half` / `close N%` → `CLOSE_PCT` (`management_value` = N), `SL to X` → `SL_MOVE` (`management_value` = X).
+- **Edits:** an edited signal from the same chat whose original OPEN command exists and is open/pending becomes `MANAGE` / `MODIFY` with the new `order.stop_loss` and `order.take_profits`. Edits that change side or symbol, edits of unknown messages and edits of closed/rejected trades go to review.
+- `BE`, `CLOSE_PCT`, `SL_MOVE` and `MODIFY` require EA capability `manage-v2`. The EA never loosens a stop after break-even/risk-free, rejects targets/stops already crossed, and acts on an unfilled zone LIMIT by cancelling (close/SL) or modifying it.
+
+### EA wire fields (appended, `CMD|…`)
+Index 28/29: `entry_range.min/max` (0 when absent); 30: `management_value` (0 when absent). Index 14 (TP3) is 0 when the signal has fewer than three targets.
 
 Prices are illustrative. Validate broker symbol, contract, direction, tick size, price and risk limits before dispatch. Never infer a BUY/SELL default from a failed parse.
 

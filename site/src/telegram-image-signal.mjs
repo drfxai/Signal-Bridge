@@ -1,0 +1,75 @@
+// Image signals (chart photos with or without caption).
+// The vision model only TRANSCRIBES visible text; the same deterministic parser
+// and validators decide whether anything is a trade. Any doubt -> review queue.
+export const IMAGE_MAX_BYTES=4*1024*1024;
+export const IMAGE_OCR_TIMEOUT_MS=12000;
+export const DEFAULT_OCR_MODEL='@cf/meta/llama-4-scout-17b-16e-instruct';
+const IMAGE_TYPES=new Set(['image/jpeg','image/png','image/webp']);
+const OCR_PROMPT=[
+ 'Transcribe the trading-signal text that is printed in this image, exactly as written.',
+ 'Include only: the symbol, BUY or SELL, the entry price or entry zone, every TP / target line and the SL / stop line, each with its number, one item per line.',
+ 'Copy numbers digit by digit. Do not round, compute, translate or guess. Ignore price-axis numbers, candles, watermarks and indicator values.',
+ 'If there is no clearly readable signal text, reply with exactly: UNREADABLE'
+].join('\n');
+
+// Picks the image to read without downloading anything. Photos come in several
+// sizes; take the largest one that is within the byte cap and a sane width.
+export function telegramImageRef(msg){
+ if(Array.isArray(msg?.photo)&&msg.photo.length){
+  const sizes=msg.photo.filter(p=>typeof p?.file_id==='string'&&(!p.file_size||p.file_size<=IMAGE_MAX_BYTES)&&(!p.width||p.width<=2560));
+  const best=sizes.sort((a,b)=>(a.width||0)*(a.height||0)-(b.width||0)*(b.height||0)).at(-1);
+  return best?{file_id:best.file_id,file_size:best.file_size||null,kind:'photo'}:{oversize:true,kind:'photo'};
+ }
+ const d=msg?.document;
+ if(d&&typeof d.file_id==='string'&&IMAGE_TYPES.has(String(d.mime_type||'').toLowerCase())){
+  if(d.file_size&&d.file_size>IMAGE_MAX_BYTES)return {oversize:true,kind:'document'};
+  return {file_id:d.file_id,file_size:d.file_size||null,kind:'document',mime:String(d.mime_type).toLowerCase()};
+ }
+ return null;
+}
+
+function toBase64(bytes){let out='';for(let i=0;i<bytes.length;i+=0x8000)out+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000));return btoa(out);}
+function mimeOf(path,header,fallback){
+ const h=String(header||'').split(';')[0].trim().toLowerCase();if(IMAGE_TYPES.has(h))return h;
+ if(/\.jpe?g$/i.test(path))return 'image/jpeg';if(/\.png$/i.test(path))return 'image/png';if(/\.webp$/i.test(path))return 'image/webp';
+ return IMAGE_TYPES.has(fallback)?fallback:null;
+}
+function withTimeout(promise,ms){let timer;return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('OCR_TIMEOUT')),ms)})]).finally(()=>clearTimeout(timer));}
+
+// Returns {ok:true,text} or {ok:false,reason:'IMAGE_UNREADABLE',detail}.
+// The bot token is used only inside request URLs and never appears in results.
+export async function readTelegramImageText(env,ref,{fetchImpl=fetch,timeoutMs=IMAGE_OCR_TIMEOUT_MS}={}){
+ const fail=detail=>({ok:false,reason:'IMAGE_UNREADABLE',detail});
+ if(!ref)return fail('NO_IMAGE');
+ if(ref.oversize)return fail('IMAGE_TOO_LARGE');
+ if(!env?.AI||typeof env.AI.run!=='function')return fail('VISION_NOT_CONFIGURED');
+ if(!env.TELEGRAM_BOT_TOKEN)return fail('BOT_NOT_CONFIGURED');
+ try{
+  const info=await (await fetchImpl('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/getFile',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({file_id:ref.file_id}),signal:AbortSignal.timeout(8000)})).json();
+  const path=info?.result?.file_path;
+  if(!info?.ok||typeof path!=='string'||!/^[A-Za-z0-9_./-]{1,256}$/.test(path)||path.includes('..'))return fail('FILE_UNAVAILABLE');
+  if(info.result.file_size&&info.result.file_size>IMAGE_MAX_BYTES)return fail('IMAGE_TOO_LARGE');
+  const res=await fetchImpl('https://api.telegram.org/file/bot'+env.TELEGRAM_BOT_TOKEN+'/'+path,{signal:AbortSignal.timeout(8000)});
+  if(!res.ok)return fail('FILE_UNAVAILABLE');
+  const declared=Number(res.headers.get('content-length')||0);if(declared>IMAGE_MAX_BYTES)return fail('IMAGE_TOO_LARGE');
+  const bytes=new Uint8Array(await res.arrayBuffer());if(!bytes.length||bytes.length>IMAGE_MAX_BYTES)return fail(bytes.length?'IMAGE_TOO_LARGE':'FILE_UNAVAILABLE');
+  const mime=mimeOf(path,res.headers.get('content-type'),ref.mime||'image/jpeg');if(!mime)return fail('UNSUPPORTED_IMAGE');
+  const model=typeof env.TELEGRAM_OCR_MODEL==='string'&&/^@cf\/[A-Za-z0-9._\/-]{3,120}$/.test(env.TELEGRAM_OCR_MODEL)?env.TELEGRAM_OCR_MODEL:DEFAULT_OCR_MODEL;
+  const out=await withTimeout(env.AI.run(model,{messages:[{role:'user',content:[{type:'text',text:OCR_PROMPT},{type:'image_url',image_url:{url:'data:'+mime+';base64,'+toBase64(bytes)}}]}],max_tokens:300,temperature:0}),timeoutMs);
+  const text=typeof out==='string'?out:typeof out?.response==='string'?out.response:'';
+  const clean=text.replace(/```[a-z]*|```/gi,'').trim().slice(0,2000);
+  if(clean.length<8||/\bUNREADABLE\b/i.test(clean))return fail('NO_SIGNAL_TEXT');
+  return {ok:true,text:clean};
+ }catch(e){return fail(e?.message==='OCR_TIMEOUT'?'OCR_TIMEOUT':'OCR_FAILED');}
+}
+
+// Fields that must agree when both the caption and the picture carry a signal.
+export function signalDifferences(a,b){
+ const diff=[];const oa=a?.order||{},ob=b?.order||{};
+ if(a?.side!==b?.side)diff.push('side');
+ if(a?.symbol!==b?.symbol)diff.push('symbol');
+ if(oa.stop_loss!==ob.stop_loss)diff.push('SL');
+ const ta=oa.take_profits||[],tb=ob.take_profits||[];
+ if(ta.length!==tb.length||ta.some((v,i)=>v!==tb[i]))diff.push('TP');
+ return diff;
+}
