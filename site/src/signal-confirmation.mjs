@@ -1,3 +1,4 @@
+import {approximateLevels,levelText} from '../../worker/src/pip-size.mjs';
 // Manual confirmation for Telegram signals whose caption and chart image disagree,
 // or whose chart-only reading looks unreliable. Nothing here executes a trade:
 // it builds the warning, the inline keyboard and the plausibility checks.
@@ -38,7 +39,8 @@ const entryOf=o=>o?.entry_range?(o.entry_range.min+o.entry_range.max)/2:Number.i
 // Reward to the furthest target over the risk to the stop, compared with the
 // ratio the caption states. Returns null when there is nothing to compare.
 export function riskRewardCheck(signal,stated,tolerance=RR_TOLERANCE){
- const o=signal?.order||{},entry=entryOf(o),sl=o.stop_loss,tps=o.take_profits||[];
+ // Pip offsets count from the stated entry; a level only the EA can place (points) is skipped.
+ const o=signal?.order||{},entry=entryOf(o),levels=approximateLevels(signal?.side,o),sl=levels.stop_loss,tps=levels.take_profits.filter(v=>v!=null);
  if(!stated||entry==null||!Number.isFinite(sl)||!tps.length)return null;
  const risk=Math.abs(entry-sl),reward=Math.max(...tps.map(tp=>Math.abs(tp-entry)));
  if(!(risk>0))return {ok:false,stated,actual:null,deviation:null};
@@ -55,8 +57,10 @@ export function signalFieldDifferences(caption,image,market='market'){
  if(caption?.symbol!==image?.symbol)out.push({field:'Symbol',caption:caption?.symbol||'?',image:image?.symbol||'?'});
  const ea=entryText(a,null),eb=entryText(b,null);
  if(ea&&eb&&ea!==eb)out.push({field:'Entry',caption:ea,image:eb});
- if(a.stop_loss!==b.stop_loss)out.push({field:'SL',caption:fmt(a.stop_loss),image:fmt(b.stop_loss)});
- const ta=(a.take_profits||[]).map(fmt).join(' / '),tb=(b.take_profits||[]).map(fmt).join(' / ');
+ const sa=levelText(a.stop_loss,a.stop_loss_distance),sb=levelText(b.stop_loss,b.stop_loss_distance);
+ if(sa!==sb)out.push({field:'SL',caption:sa,image:sb});
+ const tpText=o=>(o.take_profits||[]).map((v,i)=>levelText(v,(o.take_profit_distances||[])[i])).join(' / ');
+ const ta=tpText(a),tb=tpText(b);
  if(ta!==tb)out.push({field:'TP',caption:ta||'?',image:tb||'?'});
  return out;
 }

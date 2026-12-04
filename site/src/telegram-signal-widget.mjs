@@ -1,3 +1,4 @@
+import {levelText} from '../../worker/src/pip-size.mjs';
 import {WIDGET_THEME_CSS} from './telegram-workspace.mjs';
 import {localizeNativeWidget} from './telegram-widget-i18n.mjs';
 // Private recorded alert; no execution or fabricated performance.
@@ -6,10 +7,12 @@ const safeNumber=value=>typeof value==='number'&&Number.isFinite(value)&&value>0
 export function signalHistoryWidgetData(row){
  if(!row)return JSON.stringify({empty:true});
  let s;try{s=JSON.parse(row.normalized_json||'');}catch{return JSON.stringify({empty:true});}
- if(!s||!['BUY','SELL'].includes(s.side)||!/^([A-Z0-9._-]{1,32})$/.test(String(s.symbol||''))||!s.order||!Array.isArray(s.order.take_profits)||!safeNumber(s.order.stop_loss))return JSON.stringify({empty:true});
- const tps=s.order.take_profits.slice(0,3).map(safeNumber).filter(v=>v!==null);
+ if(!s||!['BUY','SELL'].includes(s.side)||!/^([A-Z0-9._-]{1,32})$/.test(String(s.symbol||''))||!s.order||!Array.isArray(s.order.take_profits)||!(safeNumber(s.order.stop_loss)||s.order.stop_loss_distance))return JSON.stringify({empty:true});
+ // A pip/point level is shown as written ("30 pips"); prices stay numbers.
+ const offs=s.order.take_profit_distances||[];
+ const tps=s.order.take_profits.slice(0,3).map((v,i)=>offs[i]?levelText(null,offs[i]):safeNumber(v)).filter(v=>v!==null);
  const received=String(row.received_at||'').slice(0,24);
- return JSON.stringify({empty:false,symbol:s.symbol,side:s.side,entry:safeNumber(s.order.reference_price),sl:s.order.stop_loss,tps,received});
+ return JSON.stringify({empty:false,symbol:s.symbol,side:s.side,entry:safeNumber(s.order.reference_price),sl:s.order.stop_loss_distance?levelText(null,s.order.stop_loss_distance):s.order.stop_loss,tps,received});
 }
 
 

@@ -82,13 +82,15 @@ export async function readTelegramImageText(env,ref,{fetchImpl=fetch,timeoutMs=I
 // Fields that must agree when both the caption and the picture carry a signal.
 // Entry is compared only when both name one (a market caption may omit it).
 const entryKey=o=>o?.entry_range?o.entry_range.min+'-'+o.entry_range.max:Number.isFinite(o?.reference_price)?String(o.reference_price):null;
+const offsetKey=o=>o?o.value+' '+o.unit:'';
+const sameOffsets=(a,b)=>{const x=a?.take_profit_distances||[],y=b?.take_profit_distances||[];return Math.max(x.length,y.length)===0||[0,1,2].every(i=>offsetKey(x[i])===offsetKey(y[i]));};
 export function signalDifferences(a,b){
  const diff=[];const oa=a?.order||{},ob=b?.order||{};
  if(a?.side!==b?.side)diff.push('side');
  if(a?.symbol!==b?.symbol)diff.push('symbol');
  const ea=entryKey(oa),eb=entryKey(ob);if(ea&&eb&&ea!==eb)diff.push('entry');
- if(oa.stop_loss!==ob.stop_loss)diff.push('SL');
+ if(oa.stop_loss!==ob.stop_loss||offsetKey(oa.stop_loss_distance)!==offsetKey(ob.stop_loss_distance))diff.push('SL');
  const ta=oa.take_profits||[],tb=ob.take_profits||[];
- if(ta.length!==tb.length||ta.some((v,i)=>v!==tb[i]))diff.push('TP');
+ if(ta.length!==tb.length||ta.some((v,i)=>v!==tb[i])||!sameOffsets(oa,ob))diff.push('TP');
  return diff;
 }

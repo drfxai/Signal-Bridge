@@ -188,10 +188,10 @@ test('hub sends entry zones and manage-v2 events only to EAs that advertise them
  assert.equal(hub.sendCommand(socket(['exit-policy-v1']),be),false);
  assert.equal(hub.sendCommand(socket(['exit-policy-v1','entry-range-v1']),open),true);
  const wire=sent[0].split('|');
- assert.deepEqual(wire.slice(28),['3639','3649','0']);
+ assert.deepEqual(wire.slice(28,31),['3639','3649','0']);
  assert.equal(wire[14],'0','an empty TP3 slot is no longer filled with the last target');
  assert.equal(hub.sendCommand(socket(['manage-v2']),be),true);
- assert.deepEqual(sent[1].split('|').slice(28),['0','0','50']);
+ assert.deepEqual(sent[1].split('|').slice(28,31),['0','0','50']);
  assert.equal(hub.sendCommand({deserializeAttachment:()=>({role:'agent',capabilities:['entry-range-v1']}),send(){}},open),false);
 });
 

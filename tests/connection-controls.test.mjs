@@ -363,7 +363,7 @@ test('members save an exact, case-sensitive gold symbol and route only new gold 
   assert.equal(hub.sendCommand(socket,f.calls[0]),true);
   assert.deepEqual(sent[0].split('|').slice(26,28),['EXACT_SYMBOL','G3m:Sc+LIT+ICT']);
   // Appended v2 fields: entry_range min/max and management value (0 when unused).
-  assert.deepEqual(sent[0].split('|').slice(28),['0','0','0']);
+  assert.deepEqual(sent[0].split('|').slice(28,31),['0','0','0']);
   await routeTelegramSignal({update_id:2,message:{...msg,message_id:21,text:'TP1 HIT',reply_to_message:{message_id:20}}},f.env);
   assert.equal(f.calls[1].broker_symbol,undefined);
   await f.request('/api/member/broker-symbol',{symbol:''});
