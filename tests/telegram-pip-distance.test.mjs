@@ -165,7 +165,7 @@ test('hub sends distances only to EAs advertising pip-distance-v1, as price dist
 
 test('EA converts offsets from the live fill before every existing check',()=>{
  const ea=readFileSync('mt5/DrFX_SignalBridge_EA.mq5','utf8');
- assert.match(ea,/#property version   "0\.320"/,'version bump to 0.33.0 happens at deploy time');
+ assert.match(ea,/#property version   "0\.330"/,'EA 0.33.0 ships pip-distance-v1');
  assert.match(ea,/entry-range-v1,manage-v2,pip-distance-v1/);
  assert.match(ea,/string ApplySignalOffsets\(/);
  assert.match(ea,/double base=\(plan==1\)\?zoneLimit:current/);

@@ -1,7 +1,7 @@
 # SignalBridge MT5 EA
 
 The current development source is [`DrFX_SignalBridge_EA.mq5`](DrFX_SignalBridge_EA.mq5),
-**EA v0.32.0**. Older EA snapshots have been removed from the working tree;
+**EA v0.33.0**. Older EA snapshots have been removed from the working tree;
 Git history retains their previous contents.
 
 ## Setup
