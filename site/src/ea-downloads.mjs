@@ -1,6 +1,6 @@
 // Public binaries contain no customer licenses. Entitlements are issued separately.
 export const EA_RELEASES=Object.freeze({
- signalbridge:Object.freeze({filename:'DrFX_SignalBridge_EA.ex5',version:'0.31.0',bytes:353036,sha256:'c0fb617a853225f8449a128d211595bc95e23c65f8af5b0180180b82ce522412',source:'https://github.com/drfxai/Signal-Bridge/releases/download/ea-v0.31.0/DrFX_SignalBridge_EA.ex5?verify=c0fb617'}),
+ signalbridge:Object.freeze({filename:'DrFX_SignalBridge_EA.ex5',version:'0.32.0',bytes:353114,sha256:'e48bfdd5c55bb028c37833cabafb37d4ab1925c5309b0021eb3328895ec620e6',source:'https://github.com/drfxai/Signal-Bridge/releases/download/ea-v0.32.0/DrFX_SignalBridge_EA.ex5?verify=e48bfdd'}),
  scalper:Object.freeze({filename:'DrFX_Scalper_Pro.ex5',version:'Current compiled build',bytes:207554,sha256:'a3f6ee91d469b6ba20eb07a59b43564f1dec54b0cceb6c67e62da3589a0ca815',source:'/downloads/DrFX_Scalper_Pro.ex5'})
 });
 export function eaDownloadCatalog(){return Object.fromEntries(Object.entries(EA_RELEASES).map(([product,r])=>[product,{version:r.version,url:'https://drfx.company/download/'+r.filename,format:'EX5',bytes:r.bytes,sha256:r.sha256}]))}
