@@ -15,7 +15,7 @@ import {adminOverview,adminDirectory,adminConnections,adminOrders} from './admin
 import {UI_RELEASE} from './ui-release.mjs';
 import {memberControls} from './member-controls.mjs';
 import {tradeAnalyticsEndpoint} from './trade-analytics.mjs';
-import {relayTradingView,routeTelegramSignal} from './signal-routing.mjs';
+import {relayTradingView,routeTelegramSignal,signalConfirmationCallback} from './signal-routing.mjs';
 import { createAndDispatch } from '../../worker/src/command.mjs';
 import { demoReadiness, testReadiness, makeConnectionTest } from './execution-control.mjs';
 import { SITE_HTML, SITE_CSS, SITE_JS, DESIGN_JS } from './ui.mjs';
@@ -1071,8 +1071,8 @@ async function telegramWebhook(req,env,ctx){
  if(data.message?.successful_payment)return json(await starSuccessfulPayment(data.message,env,commerceHelpers()));
  if(data.widget_query)return signalBridgeWidgetQuery(data.widget_query,env,req);
  if(data.my_chat_member)return onBotMembership(data,env,channelHelpers(env,req));
- if(data.callback_query){const native=await nativeMenuCallback(data.callback_query,env,req);if(native)return native;const navigation=await workspaceNavigationCallback(data.callback_query,env,req);if(navigation)return navigation;if(await acceptStarQuote(data.callback_query,env,commerceHelpers()))return json({ok:true});const handled=await channelCallback(data,env,channelHelpers(env,req));if(handled)return handled;return botLanguageCallback(data,env);}
- const routed=await routeTelegramSignal(data,env);if(routed)return routed;
+ if(data.callback_query){const decision=await signalConfirmationCallback(data.callback_query,env);if(decision)return decision;const native=await nativeMenuCallback(data.callback_query,env,req);if(native)return native;const navigation=await workspaceNavigationCallback(data.callback_query,env,req);if(navigation)return navigation;if(await acceptStarQuote(data.callback_query,env,commerceHelpers()))return json({ok:true});const handled=await channelCallback(data,env,channelHelpers(env,req));if(handled)return handled;return botLanguageCallback(data,env);}
+ const routed=await routeTelegramSignal(data,env,ctx);if(routed)return routed;
  const msg=data.message;
  if(!msg||msg.chat?.type!=='private'||!msg.from?.id)return json({ok:true,ignored:'NO_PRIVATE_MESSAGE'});
  const telegramId=String(msg.from.id),chatId=String(msg.chat.id),username=msg.from.username||msg.from.first_name||'Trader';

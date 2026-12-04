@@ -70,11 +70,17 @@ async function findExisting(env,{signalId,sourceType,sourceRef,agentId}){
  return null;
 }
 
-export async function createAndDispatch(env,{tenantId,agentId,sourceType,sourceRef,signalId=null,signal,mode='dry_run',commandId}){
+// settings: the member's {policy,brokerSymbol} when the caller already read them
+// (executionSettingsFromRow), which saves one D1 round trip before delivery.
+export async function createAndDispatch(env,{tenantId,agentId,sourceType,sourceRef,signalId=null,signal,mode='dry_run',commandId,settings=null}){
  if(!agentId)return {command_id:null,status:'NO_ROUTE',delivered:0,reason:'NO_ROUTE'};
  if(!env?.DB||!env?.AGENT_HUB)throw new Error('COMMAND_SERVICE_UNAVAILABLE');
 
- const prior=await findExisting(env,{signalId,sourceType,sourceRef,agentId});
+ // Telegram commands are unique on (source_ref,agent_id) (idx_commands_telegram_source_unique),
+ // so the INSERT below is the duplicate check: a redelivery conflicts and takes the raced
+ // branch, which answers exactly like the pre-check. New signals skip one round trip.
+ const insertDedupes=sourceType==='telegram'&&!!sourceRef&&!signalId;
+ const prior=insertDedupes?null:await findExisting(env,{signalId,sourceType,sourceRef,agentId});
  if(prior){
   if(prior.status==='PENDING'){
    const retry=await dispatchPayload(env,agentId,prior.payload_json,prior.id,prior.status);
@@ -85,7 +91,7 @@ export async function createAndDispatch(env,{tenantId,agentId,sourceType,sourceR
 
  let configured=signal;
  if(signal.action==='OPEN'){
-  const {policy,brokerSymbol}=await memberExecutionSettings(env,tenantId);
+  const {policy,brokerSymbol}=settings||await memberExecutionSettings(env,tenantId);
   configured={...signal,exit_policy:policy};
   if(signal.symbol==='XAUUSD'&&brokerSymbol)configured.broker_symbol=brokerSymbol;
  }

@@ -18,6 +18,7 @@ const T={
    CONFLICTING_SYMBOLS:'More than one symbol was found.',
    IMAGE_UNREADABLE:'The chart image could not be read reliably. Add the signal as a caption or text.',
    IMAGE_CAPTION_MISMATCH:'The caption and the chart image disagree. Nothing was executed.',
+   IMAGE_LOW_CONFIDENCE:'The chart levels do not match the caption (side or stated R:R). Nothing was executed; add the levels as text.',
    EDIT_CHANGES_SIDE_OR_SYMBOL:'An edit cannot change side or symbol of an open trade.',
    EDIT_TRADE_NOT_OPEN:'The edited signal has no open trade to update.',
    EDITED_MESSAGE_REQUIRES_REVIEW:'Edited messages update SL/TP only for a trade this bot opened.'
@@ -38,6 +39,7 @@ const T={
    SYMBOL_REQUIRED:'نماد را اضافه کنید (مثلاً XAUUSD یا طلا).',
    IMAGE_UNREADABLE:'تصویر چارت با اطمینان خوانده نشد. سیگنال را به‌صورت متن یا کپشن بفرستید.',
    IMAGE_CAPTION_MISMATCH:'کپشن و تصویر با هم مغایرت دارند. چیزی اجرا نشد.',
+   IMAGE_LOW_CONFIDENCE:'سطوح چارت با کپشن (جهت یا نسبت ریسک به ریوارد) جور نیست. چیزی اجرا نشد؛ سطوح را به‌صورت متن بفرستید.',
    EDIT_CHANGES_SIDE_OR_SYMBOL:'ویرایش نمی‌تواند جهت یا نماد معامله باز را تغییر دهد.',
    EDIT_TRADE_NOT_OPEN:'برای این سیگنال ویرایش‌شده معامله بازی وجود ندارد.'
   },
