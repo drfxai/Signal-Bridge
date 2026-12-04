@@ -6,10 +6,12 @@ export const IMAGE_OCR_TIMEOUT_MS=12000;
 export const DEFAULT_OCR_MODEL='@cf/meta/llama-4-scout-17b-16e-instruct';
 const IMAGE_TYPES=new Set(['image/jpeg','image/png','image/webp']);
 const OCR_PROMPT=[
- 'Transcribe the trading-signal text that is printed in this image, exactly as written.',
- 'Include only: the symbol, BUY or SELL, the entry price or entry zone, every TP / target line and the SL / stop line, each with its number, one item per line.',
- 'Copy numbers digit by digit. Do not round, compute, translate or guess. Ignore price-axis numbers, candles, watermarks and indicator values.',
- 'If there is no clearly readable signal text, reply with exactly: UNREADABLE'
+ 'You transcribe trading signals from chart screenshots. Never guess, round, estimate or compute a number.',
+ '1. If the image has printed signal text (symbol, BUY or SELL, entry price or entry zone, SL / stop, TP / target lines), copy each item on its own line exactly as written, digit by digit.',
+ '2. If there is no such text but the chart shows a long/short position tool (a box split into a profit zone and a stop zone) or labelled horizontal lines (Entry, SL, TP), read each level from its own price label: the coloured tag on the right price axis at that box edge or line, or the number printed on the box or line. Copy that label in full with all its decimals (for example 3735.42), never a nearby round grid number from the axis (such as 3740).',
+ '   Then write: the symbol from the chart title; BUY for a long box (profit zone above the entry) or SELL for a short box (profit zone below); "Entry <price>"; "SL <price>"; "TP <price>" (TP1, TP2, TP3 when there are several targets).',
+ '3. Leave out any level whose price has no printed label; do not read it off the grid. Ignore candles, watermarks, indicator values and unlabelled axis numbers.',
+ '4. If there is neither readable signal text nor labelled levels, reply with exactly: UNREADABLE'
 ].join('\n');
 
 // Picks the image to read without downloading anything. Photos come in several
@@ -64,10 +66,13 @@ export async function readTelegramImageText(env,ref,{fetchImpl=fetch,timeoutMs=I
 }
 
 // Fields that must agree when both the caption and the picture carry a signal.
+// Entry is compared only when both name one (a market caption may omit it).
+const entryKey=o=>o?.entry_range?o.entry_range.min+'-'+o.entry_range.max:Number.isFinite(o?.reference_price)?String(o.reference_price):null;
 export function signalDifferences(a,b){
  const diff=[];const oa=a?.order||{},ob=b?.order||{};
  if(a?.side!==b?.side)diff.push('side');
  if(a?.symbol!==b?.symbol)diff.push('symbol');
+ const ea=entryKey(oa),eb=entryKey(ob);if(ea&&eb&&ea!==eb)diff.push('entry');
  if(oa.stop_loss!==ob.stop_loss)diff.push('SL');
  const ta=oa.take_profits||[],tb=ob.take_profits||[];
  if(ta.length!==tb.length||ta.some((v,i)=>v!==tb[i]))diff.push('TP');

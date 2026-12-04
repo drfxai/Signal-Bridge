@@ -2,6 +2,7 @@ import {BOT_WORKSPACE_WIDGET_HTML,noticeView,widgetViewData} from './telegram-wo
 import {signalWidgetHtml,signalHistoryWidgetData} from './telegram-signal-widget.mjs';
 import {parseSignalMessage,telegramMessageFresh,parseManagementCommand,freshnessWindowSeconds} from '../../worker/src/signal-adapters.mjs';
 import {telegramImageRef,readTelegramImageText,signalDifferences} from './telegram-image-signal.mjs';
+import {confirmWindowSeconds,mismatchConfirmEnabled,parseConfirmCallback,statedRiskReward,captionSide,riskRewardCheck,signalFieldDifferences,confirmationMessage,confirmationKeyboard,confirmStrings} from './signal-confirmation.mjs';
 import {describeSignal,rejectionText,sourceLine} from './signal-feedback.mjs';
 import {createAndDispatch} from '../../worker/src/command.mjs';
 export function telegramSignalText(signal,id){const o=signal.order||{};return ['DrFX SignalBridge',signal.side+' '+signal.symbol,'LOT: '+(o.volume?.value??''),...(o.reference_price?['ENTRY: '+o.reference_price]:[]),'SL: '+o.stop_loss,...(o.take_profits||[]).map((v,i)=>'TP'+(i+1)+': '+v),'Signal ID: '+id,'Source: TradingView'].join('\n');}
@@ -30,6 +31,26 @@ await env.DB.prepare('UPDATE telegram_signal_outbox SET status=?,message_id=?,de
 const OPEN_TRADE_STATES=new Set(['SUBMITTED','FILLED','PREVIEWED','DELIVERED']);
 async function reviewRow(env,userId,ref,reason){await env.DB.prepare('INSERT INTO signal_review_queue(id,user_id,source_ref,reason) VALUES (?,?,?,?) ON CONFLICT(user_id,source_ref) DO NOTHING').bind(crypto.randomUUID(),userId,ref,reason).run();}
 async function priorOpenCommand(env,userId,ref){return env.DB.prepare("SELECT payload_json,status FROM commands WHERE tenant_id=? AND source_type='telegram' AND source_ref=? AND json_extract(payload_json,'$.action')='OPEN' LIMIT 1").bind(userId,ref).first();}
+// Ordinary execution remains DEMO-gated in MT5, with the existing dry-run switch respected.
+// Never borrow execution settings from another agent belonging to the same member.
+// A missing agent-matched route fails closed to dry_run, even when a different EA uses demo_execute.
+async function dispatchToMember(env,row,signal,sourceRef){
+ const route=await env.DB.prepare("SELECT delivery_mode FROM ingress_connections WHERE tenant_id=? AND agent_id=? AND provider='tradingview' AND status='active' ORDER BY created_at DESC,id DESC LIMIT 1").bind(row.user_id,row.agent_id).first();
+ return createAndDispatch(env,{tenantId:row.user_id,agentId:row.agent_id,sourceType:'telegram',sourceRef,signal,mode:route?.delivery_mode||'dry_run'});
+}
+async function telegramApi(env,method,body){
+ try{const r=await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/'+method,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(8000)});return await r.json();}
+ catch{return null;}
+}
+// Chart-only readings are checked against what the caption still says (side, R:R).
+function imageConfidenceIssues(signal,captionText){
+ const issues=[];if(!captionText)return issues;
+ const side=captionSide(captionText);
+ if(side&&side!==signal.side)issues.push({type:'side',caption:side,image:signal.side});
+ const rr=riskRewardCheck(signal,statedRiskReward(captionText));
+ if(rr&&!rr.ok)issues.push({type:'rr',stated:rr.stated,actual:rr.actual});
+ return issues;
+}
 export async function routeTelegramSignal(update,env){
  const edited=!!(update.edited_message||update.edited_channel_post);
  const original=update.message||update.channel_post||update.edited_message||update.edited_channel_post;
@@ -54,7 +75,7 @@ export async function routeTelegramSignal(update,env){
  const privateChat=msg.chat?.type==='private';
  if(privateChat&&String(msg.from?.id||'')!==chatId)return Response.json({ok:true,ignored:'PRIVATE_SENDER_MISMATCH'});
  const ownership=privateChat?'u.telegram_id=?':'m.telegram_chat_id=?';
- const rows=await env.DB.prepare('SELECT m.*,sl.agent_id FROM member_signal_settings m JOIN site_users u ON u.id=m.user_id JOIN site_licenses sl ON sl.user_id=u.id WHERE '+ownership+" AND m.telegram_verified=1 AND m.telegram_to_mt5=1 AND u.status='active'").bind(chatId).all();if(!rows.results?.length){if(msg.chat?.type==='private'&&(imageRef||/BUY|SELL|GOLD|XAU|خرید|فروش|طلا/i.test(msg.text))){await feedback('Telegram → MT5 is not enabled for your account. Open Mini App → Setup → Account & advanced options → Signal routing; verify your Telegram channel and enable Telegram → MT5. Then forward a fresh signal here.');return Response.json({ok:true,ignored:'ROUTE_NOT_CONFIGURED'});}return null;}
+ const rows=await env.DB.prepare('SELECT m.*,sl.agent_id,u.telegram_id AS owner_telegram_id FROM member_signal_settings m JOIN site_users u ON u.id=m.user_id JOIN site_licenses sl ON sl.user_id=u.id WHERE '+ownership+" AND m.telegram_verified=1 AND m.telegram_to_mt5=1 AND u.status='active'").bind(chatId).all();if(!rows.results?.length){if(msg.chat?.type==='private'&&(imageRef||/BUY|SELL|GOLD|XAU|خرید|فروش|طلا/i.test(msg.text))){await feedback('Telegram → MT5 is not enabled for your account. Open Mini App → Setup → Account & advanced options → Signal routing; verify your Telegram channel and enable Telegram → MT5. Then forward a fresh signal here.');return Response.json({ok:true,ignored:'ROUTE_NOT_CONFIGURED'});}return null;}
 
  // The picture is read at most once per update, and only for an authorized route.
  let ocr;const imageText=()=>ocr||(ocr=readTelegramImageText(env,imageRef));
@@ -65,11 +86,7 @@ export async function routeTelegramSignal(update,env){
   const lang=await locale();
   const reject=async(reason,detail,reviewRef=ref)=>{await reviewRow(env,row.user_id,reviewRef,reason);await feedback(rejectionText(reason,lang,detail));};
   const dispatch=async(signal,sourceRef,origin)=>{
-   // Ordinary execution remains DEMO-gated in MT5, with the existing dry-run switch respected.
-   // Never borrow execution settings from another agent belonging to the same member.
-   // A missing agent-matched route fails closed to dry_run, even when a different EA uses demo_execute.
-   const route=await env.DB.prepare("SELECT delivery_mode FROM ingress_connections WHERE tenant_id=? AND agent_id=? AND provider='tradingview' AND status='active' ORDER BY created_at DESC,id DESC LIMIT 1").bind(row.user_id,row.agent_id).first();
-   const dispatched=await createAndDispatch(env,{tenantId:row.user_id,agentId:row.agent_id,sourceType:'telegram',sourceRef,signal,mode:route?.delivery_mode||'dry_run'});
+   const dispatched=await dispatchToMember(env,row,signal,sourceRef);
    const status='Status: '+dispatched.status+(dispatched.reason?' · '+dispatched.reason:'');
    await feedback([describeSignal(signal,lang),sourceLine(origin,lang),status,'Execution is confirmed only by an EA/broker receipt in your Daily view.'].filter(Boolean).join('\n'),signal);
   };
@@ -99,14 +116,38 @@ export async function routeTelegramSignal(update,env){
    if(prior){const source=JSON.parse(prior.payload_json);await dispatch({action:'MANAGE',correlation_id:source.correlation_id,management_event:event.event,...(event.value!=null?{management_value:event.value}:{}),occurred_at:new Date(now).toISOString()},ref);continue;}
   }
 
+  // Ask the owning member to Confirm or Reject. Returns false when no warning could be
+  // placed (no private chat, bot unavailable), so the caller falls back to rejecting.
+  const requestConfirmation=async({kind,reason,signal,origin,differences=[],issues=[]})=>{
+   const owner=String(row.owner_telegram_id||'');
+   if(!env.TELEGRAM_BOT_TOKEN||!/^[0-9]{1,20}$/.test(owner))return false;
+   const warnChat=privateChat?chatId:owner;
+   const seconds=confirmWindowSeconds(env),id=crypto.randomUUID();
+   await env.DB.prepare("UPDATE telegram_signal_confirmations SET status='expired',resolved_at=CURRENT_TIMESTAMP,resolved_by='system' WHERE user_id=? AND status='pending' AND expires_at<?").bind(row.user_id,now).run();
+   const inserted=await env.DB.prepare('INSERT INTO telegram_signal_confirmations(id,user_id,source_ref,reason,origin,signal_json,detail_json,owner_telegram_id,warn_chat_id,lang,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,source_ref) DO NOTHING')
+    .bind(id,row.user_id,ref,reason,origin,JSON.stringify(signal),JSON.stringify({differences,issues}),owner,warnChat,lang,now+seconds*1000).run();
+   if(inserted.meta?.changes!==1)return true; // Telegram redelivery: the first warning stands.
+   const text=confirmationMessage({kind,lang,differences,issues,summary:describeSignal(signal,lang),windowSeconds:seconds});
+   const sent=await telegramApi(env,'sendMessage',{chat_id:warnChat,text,protect_content:true,reply_markup:confirmationKeyboard(id,lang),...(privateChat?{reply_parameters:{message_id:msg.message_id,allow_sending_without_reply:true}}:{})});
+   if(sent?.ok){await env.DB.prepare('UPDATE telegram_signal_confirmations SET message_id=? WHERE id=?').bind(String(sent.result?.message_id??''),id).run();return true;}
+   // An explicit refusal means nobody can answer it; an unknown outcome stays pending (taps still verify chat and owner).
+   if(sent&&sent.ok===false){await env.DB.prepare("UPDATE telegram_signal_confirmations SET status='rejected',resolved_at=CURRENT_TIMESTAMP,resolved_by='system' WHERE id=? AND status='pending'").bind(id).run();return false;}
+   return true;
+  };
+
   if(!telegramMessageFresh(msg,now,windowSeconds)){await reject('STALE_SIGNAL');continue;}
+  const confirmOn=mismatchConfirmEnabled(row),crossCheck=env.TELEGRAM_IMAGE_CROSSCHECK!=='off';
   const options={defaultLots:row.default_lots,maxAgeMs:windowSeconds*1000};
   const fromCaption=msg.text?parseSignalMessage(msg.text,now,options):null;
   let parsed,origin=null;
   if(imageRef&&fromCaption?.ok){
-   // Caption is authoritative; a readable picture that disagrees blocks execution.
+   // Caption is authoritative; a readable picture that disagrees never auto-executes:
+   // the member confirms the caption values, or (option off) it is rejected.
    origin='caption';
-   if(env.AI&&env.TELEGRAM_IMAGE_CROSSCHECK!=='off'){const seen=await imageText();if(seen.ok){const fromImage=parseSignalMessage(seen.text,now,options);if(fromImage.ok){const diff=signalDifferences(fromCaption.signal,fromImage.signal);if(diff.length)parsed={ok:false,reason:'IMAGE_CAPTION_MISMATCH',detail:diff.join(', ')};}}}
+   if(env.AI&&crossCheck){const seen=await imageText();if(seen.ok){const fromImage=parseSignalMessage(seen.text,now,options);if(fromImage.ok){const diff=signalDifferences(fromCaption.signal,fromImage.signal);if(diff.length){
+    if(confirmOn&&await requestConfirmation({kind:'mismatch',reason:'IMAGE_CAPTION_MISMATCH',signal:fromCaption.signal,origin:'caption',differences:signalFieldDifferences(fromCaption.signal,fromImage.signal)}))continue;
+    parsed={ok:false,reason:'IMAGE_CAPTION_MISMATCH',detail:diff.join(', ')};
+   }}}}
    parsed=parsed||fromCaption;
   }else if(imageRef){
    const seen=await imageText();
@@ -116,11 +157,52 @@ export async function routeTelegramSignal(update,env){
     // A transcription must carry an explicit entry so the EA can check the live price against it.
     if(!fromImage.ok)parsed={ok:false,reason:'IMAGE_UNREADABLE',detail:fromImage.reason};
     else if(!fromImage.signal.order?.entry_range&&!fromImage.signal.order?.reference_price)parsed={ok:false,reason:'IMAGE_UNREADABLE',detail:'IMAGE_ENTRY_REQUIRED'};
-    else{parsed=fromImage;origin='image';}
+    else{
+     // A reading that contradicts the caption's side or stated R:R is low confidence.
+     const issues=crossCheck?imageConfidenceIssues(fromImage.signal,msg.text):[];
+     if(!issues.length){parsed=fromImage;origin='image';}
+     else{
+      if(confirmOn&&await requestConfirmation({kind:'low_confidence',reason:'IMAGE_LOW_CONFIDENCE',signal:fromImage.signal,origin:'image',issues}))continue;
+      parsed={ok:false,reason:'IMAGE_LOW_CONFIDENCE',detail:issues.map(i=>i.type==='rr'?'RR 1:'+(i.actual??'?')+' vs 1:'+i.stated:'side').join(', ')};
+     }
+    }
    }
   }else parsed=fromCaption;
   if(!parsed.ok){await reject(parsed.reason,parsed.detail);continue;}
   await dispatch(parsed.signal,ref,origin);
  }
  return Response.json({ok:true,routed:true});
+}
+
+// Confirm / Reject taps on a mismatch warning. Only the member's own Telegram account,
+// in the chat the warning went to, can answer; a decision is taken exactly once.
+export async function signalConfirmationCallback(cb,env,now=Date.now()){
+ const tap=parseConfirmCallback(cb?.data);if(!tap)return null;
+ const answer=(text,alert=false)=>env.TELEGRAM_BOT_TOKEN?telegramApi(env,'answerCallbackQuery',{callback_query_id:cb.id,...(text?{text:String(text).slice(0,190),show_alert:alert}:{})}):null;
+ const load=()=>env.DB.prepare('SELECT * FROM telegram_signal_confirmations WHERE id=?').bind(tap.id).first();
+ const row=await load();const t=confirmStrings(row?.lang||cb?.from?.language_code);
+ if(!row){await answer(t.unknown,true);return Response.json({ok:true,ignored:'CONFIRMATION_NOT_FOUND'});}
+ const owner=String(cb?.from?.id||'')===String(row.owner_telegram_id)&&String(cb?.message?.chat?.id||'')===String(row.warn_chat_id)&&(!row.message_id||String(cb?.message?.message_id||'')===String(row.message_id));
+ if(!owner){await answer(t.notOwner,true);return Response.json({ok:true,ignored:'CONFIRMATION_NOT_OWNER'});}
+ const label={confirmed:t.confirmed,rejected:t.rejected,expired:t.expired};
+ const already=async()=>{const now=await load();await answer(t.already+' · '+(label[now?.status]||now?.status||''));return Response.json({ok:true,status:now?.status||null,duplicate:true});};
+ if(row.status!=='pending')return already();
+ const finish=async(status,line)=>{
+  if(env.TELEGRAM_BOT_TOKEN&&cb.message?.message_id)await telegramApi(env,'editMessageText',{chat_id:row.warn_chat_id,message_id:cb.message.message_id,text:[String(cb.message.text||'').trim(),line].filter(Boolean).join('\n\n'),reply_markup:{inline_keyboard:[]}});
+  await answer(line,status==='expired');
+  return Response.json({ok:true,status});
+ };
+ const close=async(status,by)=>(await env.DB.prepare('UPDATE telegram_signal_confirmations SET status=?,resolved_at=CURRENT_TIMESTAMP,resolved_by=? WHERE id=? AND status=\'pending\'').bind(status,by,tap.id).run()).meta?.changes===1;
+ const review=()=>reviewRow(env,row.user_id,row.source_ref,row.reason);
+ if(tap.action==='reject'){if(!await close('rejected',String(cb.from.id)))return already();await review();return finish('rejected',t.rejected);}
+ if(now>Number(row.expires_at)){if(!await close('expired','system'))return already();await review();return finish('expired',t.expired);}
+ const member=await env.DB.prepare("SELECT m.user_id,sl.agent_id FROM member_signal_settings m JOIN site_users u ON u.id=m.user_id JOIN site_licenses sl ON sl.user_id=u.id WHERE m.user_id=? AND m.telegram_verified=1 AND m.telegram_to_mt5=1 AND u.status='active' LIMIT 1").bind(row.user_id).first();
+ if(!member){if(!await close('rejected','route_off'))return already();await review();return finish('rejected',t.routeOff);}
+ const claim=await env.DB.prepare("UPDATE telegram_signal_confirmations SET status='confirmed',resolved_at=CURRENT_TIMESTAMP,resolved_by=? WHERE id=? AND status='pending' AND expires_at>=?").bind(String(cb.from.id),tap.id,now).run();
+ if(claim.meta?.changes!==1)return already();
+ // The decision is the new start of the signal's short validity; the EA re-checks the live price.
+ const signal={...JSON.parse(row.signal_json),occurred_at:new Date(now).toISOString(),expires_at:new Date(now+60_000).toISOString()};
+ const dispatched=await dispatchToMember(env,member,signal,row.source_ref);
+ await env.DB.prepare('UPDATE telegram_signal_confirmations SET command_id=? WHERE id=?').bind(dispatched.command_id||null,tap.id).run();
+ return finish('confirmed',t.confirmed+' · '+t.status+': '+dispatched.status+(dispatched.reason?' · '+dispatched.reason:''));
 }

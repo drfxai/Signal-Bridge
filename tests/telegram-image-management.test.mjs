@@ -26,6 +26,7 @@ function fixture({ai,settings={}}={}){
  exec("INSERT INTO ea_licenses (id,agent_id,token_sha256,plan,duration_modifier,account_login,account_server,activated_at,expires_at) VALUES ('lic_a','ea_a',?,'trial','+1 month','123','Demo','2026-01-01','2099-01-01 00:00:00')",digest('license'));
  exec("INSERT INTO site_licenses (user_id,agent_id,license_id,encrypted_code,nonce) VALUES ('usr_a','ea_a','lic_a','x','x')");
  exec("INSERT INTO member_signal_settings(user_id,telegram_chat_id,telegram_verified,telegram_to_mt5,signal_max_age_seconds) VALUES ('usr_a',?,1,1,?)",String(CHAT),settings.signal_max_age_seconds??null);
+ if(settings.image_mismatch_confirm!==undefined)exec('UPDATE member_signal_settings SET image_mismatch_confirm=?',settings.image_mismatch_confirm);
  const calls=[],telegram=[],aiCalls=[];
  const prepared=(sql,args=[])=>({bind(...v){return prepared(sql,v)},async first(){return db.prepare(sql).get(...args)||null},async all(){return {results:db.prepare(sql).all(...args)}},async run(){const r=exec(sql,...args);return {success:true,meta:{changes:Number(r.changes)}}}});
  const env={DB:{prepare:sql=>prepared(sql)},TELEGRAM_BOT_TOKEN:'test-bot-token',
@@ -97,8 +98,8 @@ test('chart photo without caption is transcribed once, parsed by the same parser
  }finally{f.restore();}
 });
 
-test('caption and picture that disagree go to review, never to MT5',async()=>{
- const f=fixture({ai:()=>CHART_TEXT().replace('BUY','SELL').replace('SL 3,630.00','SL 3,690.00').replace(/TP\d [\d,.]+\n?/g,'')+'\nTP1 3,600.00'});
+test('caption and picture that disagree go to review, never to MT5 (mismatch confirm off)',async()=>{
+ const f=fixture({settings:{image_mismatch_confirm:0},ai:()=>CHART_TEXT().replace('BUY','SELL').replace('SL 3,630.00','SL 3,690.00').replace(/TP\d [\d,.]+\n?/g,'')+'\nTP1 3,600.00'});
  try{
   await routeTelegramSignal({update_id:1,message:privateMsg({message_id:60,caption:BUY_CAPTION(),photo:[{file_id:'p',width:800,height:600,file_size:5000}]})},f.env);
   assert.equal(f.calls.length,0);
