@@ -149,14 +149,15 @@ export async function routeTelegramSignal(update,env,ctx){
 
   // Ask the owning member to Confirm or Reject. Returns false when no warning could be
   // placed (no private chat, bot unavailable), so the caller falls back to rejecting.
-  const requestConfirmation=async({kind,reason,signal,origin,differences=[],issues=[]})=>{
+  // raw: the vision model's transcription, kept on the row for audit.
+  const requestConfirmation=async({kind,reason,signal,origin,differences=[],issues=[],raw})=>{
    const owner=String(row.owner_telegram_id||'');
    if(!env.TELEGRAM_BOT_TOKEN||!/^[0-9]{1,20}$/.test(owner))return false;
    const warnChat=privateChat?chatId:owner;
    const seconds=confirmWindowSeconds(env),id=crypto.randomUUID(),lang=await locale();
    await env.DB.prepare("UPDATE telegram_signal_confirmations SET status='expired',resolved_at=CURRENT_TIMESTAMP,resolved_by='system' WHERE user_id=? AND status='pending' AND expires_at<?").bind(row.user_id,now).run();
    const inserted=await env.DB.prepare('INSERT INTO telegram_signal_confirmations(id,user_id,source_ref,reason,origin,signal_json,detail_json,owner_telegram_id,warn_chat_id,lang,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,source_ref) DO NOTHING')
-    .bind(id,row.user_id,ref,reason,origin,JSON.stringify(signal),JSON.stringify({differences,issues}),owner,warnChat,lang,now+seconds*1000).run();
+    .bind(id,row.user_id,ref,reason,origin,JSON.stringify(signal),JSON.stringify({differences,issues,...(raw?{ocr_text:String(raw).slice(0,2000)}:{})}),owner,warnChat,lang,now+seconds*1000).run();
    if(inserted.meta?.changes!==1)return true; // Telegram redelivery: the first warning stands.
    const text=confirmationMessage({kind,lang,differences,issues,summary:describeSignal(signal,lang),windowSeconds:seconds});
    const sent=await telegramApi(env,'sendMessage',{chat_id:warnChat,text,protect_content:true,reply_markup:confirmationKeyboard(id,lang),...(privateChat?{reply_parameters:{message_id:msg.message_id,allow_sending_without_reply:true}}:{})});
@@ -176,7 +177,7 @@ export async function routeTelegramSignal(update,env,ctx){
    // the member confirms the caption values, or (option off) it is rejected.
    origin='caption';
    if(env.AI&&crossCheck){const seen=await imageText(crossCheckTimeoutMs(env));if(seen.ok){const fromImage=parseSignalMessage(seen.text,now,options);if(fromImage.ok){const diff=signalDifferences(fromCaption.signal,fromImage.signal);if(diff.length){
-    if(confirmOn&&await requestConfirmation({kind:'mismatch',reason:'IMAGE_CAPTION_MISMATCH',signal:fromCaption.signal,origin:'caption',differences:signalFieldDifferences(fromCaption.signal,fromImage.signal)}))return;
+    if(confirmOn&&await requestConfirmation({kind:'mismatch',reason:'IMAGE_CAPTION_MISMATCH',signal:fromCaption.signal,origin:'caption',differences:signalFieldDifferences(fromCaption.signal,fromImage.signal),raw:seen.text}))return;
     parsed={ok:false,reason:'IMAGE_CAPTION_MISMATCH',detail:diff.join(', ')};
    }}}}
    parsed=parsed||fromCaption;
@@ -189,11 +190,15 @@ export async function routeTelegramSignal(update,env,ctx){
     if(!fromImage.ok)parsed={ok:false,reason:'IMAGE_UNREADABLE',detail:fromImage.reason};
     else if(!fromImage.signal.order?.entry_range&&!fromImage.signal.order?.reference_price)parsed={ok:false,reason:'IMAGE_UNREADABLE',detail:'IMAGE_ENTRY_REQUIRED'};
     else{
+     // A chart-only reading never executes by itself: the owner confirms the transcribed values
+     // (whatever the mismatch option says); with no way to ask, it is rejected.
      // A reading that contradicts the caption's side or stated R:R is low confidence.
-     const issues=crossCheck?imageConfidenceIssues(fromImage.signal,msg.text):[];
-     if(!issues.length){parsed=fromImage;origin='image';}
-     else{
-      if(confirmOn&&await requestConfirmation({kind:'low_confidence',reason:'IMAGE_LOW_CONFIDENCE',signal:fromImage.signal,origin:'image',issues}))return;
+     const issues=crossCheck?imageConfidenceIssues(fromImage.signal,msg.text):[],raw=seen.text;
+     if(!issues.length){
+      if(await requestConfirmation({kind:'image_only',reason:'IMAGE_SIGNAL_REQUIRES_CONFIRM',signal:fromImage.signal,origin:'image',raw}))return;
+      parsed={ok:false,reason:'IMAGE_SIGNAL_REQUIRES_CONFIRM'};
+     }else{
+      if(confirmOn&&await requestConfirmation({kind:'low_confidence',reason:'IMAGE_LOW_CONFIDENCE',signal:fromImage.signal,origin:'image',issues,raw}))return;
       parsed={ok:false,reason:'IMAGE_LOW_CONFIDENCE',detail:issues.map(i=>i.type==='rr'?'RR 1:'+(i.actual??'?')+' vs 1:'+i.stated:'side').join(', ')};
      }
     }

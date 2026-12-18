@@ -1,6 +1,6 @@
 import {approximateLevels,levelText} from '../../worker/src/pip-size.mjs';
 // Manual confirmation for Telegram signals whose caption and chart image disagree,
-// or whose chart-only reading looks unreliable. Nothing here executes a trade:
+// or that were read only from a chart image (always confirmed; flagged when unreliable). Nothing here executes a trade:
 // it builds the warning, the inline keyboard and the plausibility checks.
 export const CONFIRM_WINDOW_DEFAULT_SECONDS=300;
 export const CONFIRM_WINDOW_MIN_SECONDS=60;
@@ -67,13 +67,13 @@ export function signalFieldDifferences(caption,image,market='market'){
 
 const T={
  en:{title:'⚠️ Check this signal before it opens',mismatch:'The caption and the chart image disagree:',caption:'caption',image:'image',
-  useCaption:'If you confirm, the CAPTION values are used:',lowConfidence:'The chart reading looks unreliable:',useImage:'If you confirm, these values read from the chart are used:',
+  useCaption:'If you confirm, the CAPTION values are used:',lowConfidence:'The chart reading looks unreliable:',imageOnly:'This signal was read only from the chart image (no text signal). Check every value.',useImage:'If you confirm, these values read from the chart are used:',
   rr:(s,a)=>'Caption states R:R 1:'+fmt(s)+', chart levels give 1:'+(a==null?'?':fmt(a)),side:(c,i)=>'Caption says '+c+', chart reads '+i,
   window:m=>'Nothing opens unless you confirm within '+m+' min. The EA still checks the live price.',confirm:'✅ Confirm & open',reject:'❌ Reject',
   confirmed:'✅ Confirmed',rejected:'❌ Rejected · not opened',expired:'⌛ Expired · not opened',notOwner:'Only the account that received this signal can answer it.',
   already:'Already answered',routeOff:'Telegram → MT5 is off for this account · not opened',unknown:'This confirmation is no longer available.',status:'Status'},
  fa:{title:'⚠️ این سیگنال را قبل از باز شدن بررسی کنید',mismatch:'کپشن و تصویر چارت با هم مغایرت دارند:',caption:'کپشن',image:'تصویر',
-  useCaption:'در صورت تأیید، مقادیر کپشن استفاده می‌شود:',lowConfidence:'خوانش چارت قابل‌اعتماد به نظر نمی‌رسد:',useImage:'در صورت تأیید، این مقادیر خوانده‌شده از چارت استفاده می‌شود:',
+  useCaption:'در صورت تأیید، مقادیر کپشن استفاده می‌شود:',lowConfidence:'خوانش چارت قابل‌اعتماد به نظر نمی‌رسد:',imageOnly:'این سیگنال فقط از روی تصویر چارت خوانده شده (بدون متن سیگنال). همهٔ مقادیر را بررسی کنید.',useImage:'در صورت تأیید، این مقادیر خوانده‌شده از چارت استفاده می‌شود:',
   rr:(s,a)=>'نسبت ریسک به ریوارد کپشن ۱:'+fmt(s)+'، سطوح چارت ۱:'+(a==null?'?':fmt(a)),side:(c,i)=>'کپشن '+c+'، چارت '+i,
   window:m=>'تا '+m+' دقیقه تأیید نکنید، چیزی باز نمی‌شود. اکسپرت همچنان قیمت زنده را بررسی می‌کند.',confirm:'✅ تأیید و باز کردن',reject:'❌ رد',
   confirmed:'✅ تأیید شد',rejected:'❌ رد شد · باز نشد',expired:'⌛ منقضی شد · باز نشد',notOwner:'فقط حسابی که این سیگنال را دریافت کرده می‌تواند پاسخ دهد.',
@@ -81,11 +81,13 @@ const T={
 };
 export const confirmStrings=code=>T[String(code||'').toLowerCase().startsWith('fa')?'fa':'en'];
 
-// kind: 'mismatch' (caption used) or 'low_confidence' (image values used).
+// kind: 'mismatch' (caption used), 'image_only' or 'low_confidence' (image values used).
 export function confirmationMessage({kind,lang,differences=[],issues=[],summary,windowSeconds}){
  const t=confirmStrings(lang),lines=[t.title];
  if(kind==='mismatch'){
   lines.push(t.mismatch,...differences.map(d=>'• '+d.field+': '+t.caption+' '+d.caption+' · '+t.image+' '+d.image),'',t.useCaption);
+ }else if(kind==='image_only'){
+  lines.push(t.imageOnly,'',t.useImage);
  }else{
   lines.push(t.lowConfidence,...issues.map(i=>'• '+(i.type==='rr'?t.rr(i.stated,i.actual):t.side(i.caption,i.image))),'',t.useImage);
  }
