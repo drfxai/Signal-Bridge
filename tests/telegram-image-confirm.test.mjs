@@ -175,7 +175,8 @@ test('TELEGRAM_IMAGE_CROSSCHECK=off executes the caption and skips the chart che
  const g=fixture({ai:CASE_B_ROUNDED,env:{TELEGRAM_IMAGE_CROSSCHECK:'off'}});
  try{
   await routeTelegramSignal(photoMsg(17,CASE_B_CAPTION),g.env);
-  assert.equal(g.calls.length,1,'chart-only reading is used as before when cross-checks are off');assert.equal(g.warnings().length,0);
+  assert.equal(g.calls.length,0,'a chart-only reading still needs Confirm when cross-checks are off');
+  assert.match(g.warnings()[0].text,/read only from the chart image/);assert.doesNotMatch(g.warnings()[0].text,/unreliable/);
  }finally{g.restore();}
 });
 
@@ -203,11 +204,14 @@ test('Case B: rounded chart reading that breaks the caption R:R goes to confirm,
  }finally{off.restore();}
 });
 
-test('Case B: exact box-edge reading consistent with 1:3 is delivered automatically',async()=>{
+test('Case B: exact box-edge reading consistent with 1:3 still asks to confirm, then opens those values',async()=>{
  const f=fixture({ai:CASE_B_EXACT});
  try{
   await routeTelegramSignal(photoMsg(20,CASE_B_CAPTION),f.env);
-  assert.equal(f.warnings().length,0);assert.equal(f.calls.length,1);
+  assert.equal(f.calls.length,0);assert.equal(f.warnings().length,1);
+  assert.match(f.warnings()[0].text,/read only from the chart image/);assert.doesNotMatch(f.warnings()[0].text,/unreliable/);
+  assert.equal(f.confirmations()[0].reason,'IMAGE_SIGNAL_REQUIRES_CONFIRM');
+  await f.tap(0);assert.equal(f.calls.length,1);
   assert.equal(f.calls[0].order.reference_price,3735.4);assert.equal(f.calls[0].order.stop_loss,3712.1);assert.deepEqual(f.calls[0].order.take_profits,[3808.55]);
  }finally{f.restore();}
  const side=fixture({ai:CASE_B_EXACT.replace('BUY','SELL').replace('SL 3,712.10','SL 3,758.70').replace('TP 3,808.55','TP 3,665.30')});
@@ -422,4 +426,93 @@ test('EA reads pushed commands on every tick as well as on a 25 ms timer, never 
  // Safety checks before OrderSend are unchanged.
  const open=mq.slice(mq.indexOf('void HandleOpen('),mq.indexOf('void HandleManage('));
  for(const check of ['command expired','price already beyond SL before entry','price deviation too large','HistoryHasTag(tag,oldDeal)','RegisterPending(tag,id)','trade.Buy('])assert.ok(open.includes(check),check);
+});
+
+// ---- H2: a signal read only from a chart image never executes without the owner's Confirm ----
+const IMAGE_ONLY='XAUUSD SELL\nEntry 3,650.50\nSL 3,662.00\nTP1 3,640.00\nTP2 3,630.00';
+
+test('image-only signal: owner is asked to confirm the transcribed values, nothing is dispatched',async()=>{
+ const f=fixture({ai:IMAGE_ONLY});
+ try{
+  await routeTelegramSignal(photoMsg(60),f.env);
+  assert.equal(f.aiCalls.length,1);assert.equal(f.calls.length,0);
+  const w=f.warnings();assert.equal(w.length,1);assert.equal(String(w[0].chat_id),String(OWNER));
+  assert.match(w[0].text,/read only from the chart image/);assert.match(w[0].text,/values read from the chart are used/);
+  assert.match(w[0].text,/Recognized: SELL XAUUSD/);assert.match(w[0].text,/Entry 3650\.5 · SL 3662/);assert.match(w[0].text,/TP 3640 \/ 3630/);
+  const [row]=f.confirmations();
+  assert.equal(row.reason,'IMAGE_SIGNAL_REQUIRES_CONFIRM');assert.equal(row.origin,'image');assert.equal(row.status,'pending');
+  assert.equal(JSON.parse(row.detail_json).ocr_text,IMAGE_ONLY,'the model output is kept for audit');
+  assert.deepEqual(f.reviews(),[]);
+  // Redelivery of the same update neither re-asks nor dispatches.
+  await routeTelegramSignal(photoMsg(60),f.env);assert.equal(f.warnings().length,1);assert.equal(f.calls.length,0);
+ }finally{f.restore();}
+});
+
+test('image-only signal: Confirm dispatches once; Reject dispatches nothing',async()=>{
+ const f=fixture({ai:IMAGE_ONLY});
+ try{
+  await routeTelegramSignal(photoMsg(61),f.env);
+  assert.equal((await (await f.tap(0)).json()).status,'confirmed');
+  assert.equal(f.calls.length,1);const c=f.calls[0];
+  assert.equal(c.side,'SELL');assert.equal(c.order.reference_price,3650.5);assert.equal(c.order.stop_loss,3662);assert.deepEqual(c.order.take_profits,[3640,3630]);
+  assert.equal(c.source.ref,'member-tg:'+OWNER+':61');
+  await f.tap(0);await f.tap(1);assert.equal(f.calls.length,1,'a second tap never opens twice');
+ }finally{f.restore();}
+ const g=fixture({ai:IMAGE_ONLY});
+ try{
+  await routeTelegramSignal(photoMsg(62),g.env);
+  assert.equal((await (await g.tap(1)).json()).status,'rejected');
+  assert.equal(g.calls.length,0);assert.deepEqual(g.reviews(),['IMAGE_SIGNAL_REQUIRES_CONFIRM']);
+  await g.tap(0);assert.equal(g.calls.length,0,'Confirm after Reject is ignored');
+ }finally{g.restore();}
+});
+
+test('image-only signal still asks to confirm when the mismatch option is off',async()=>{
+ const f=fixture({ai:IMAGE_ONLY,settings:{image_mismatch_confirm:0}});
+ try{
+  await routeTelegramSignal(photoMsg(63),f.env);
+  assert.equal(f.calls.length,0);assert.equal(f.warnings().length,1);assert.equal(f.confirmations()[0].reason,'IMAGE_SIGNAL_REQUIRES_CONFIRM');
+ }finally{f.restore();}
+});
+
+test('image-only signal with no private chat to ask in is rejected with IMAGE_SIGNAL_REQUIRES_CONFIRM',async()=>{
+ // Channel route whose owner has no linked Telegram account: nobody can be asked.
+ const f=fixture({ai:IMAGE_ONLY,chat:CHANNEL});
+ f.db.prepare('UPDATE site_users SET telegram_id=NULL').run();
+ try{
+  await routeTelegramSignal({update_id:64,channel_post:{message_id:64,date:nowSec(),chat:{id:CHANNEL,type:'channel'},photo:PHOTO}},f.env);
+  assert.equal(f.calls.length,0);assert.equal(f.warnings().length,0);assert.deepEqual(f.confirmations(),[]);
+  assert.deepEqual(f.reviews(),['IMAGE_SIGNAL_REQUIRES_CONFIRM']);
+  assert.equal(f.sent('sendWidget').length,0,'no reply is posted into the channel');
+ }finally{f.restore();}
+ // Telegram refuses the private warning (owner never started the bot): rejected, nothing pending.
+ const g=fixture({ai:IMAGE_ONLY,chat:CHANNEL});
+ const inner=globalThis.fetch;globalThis.fetch=async(url,init)=>/sendMessage$/.test(String(url))?Response.json({ok:false,error_code:403,description:'Forbidden: bot was blocked by the user'}):inner(url,init);
+ try{
+  await routeTelegramSignal({update_id:65,channel_post:{message_id:65,date:nowSec(),chat:{id:CHANNEL,type:'channel'},photo:PHOTO}},g.env);
+  assert.equal(g.calls.length,0);assert.equal(g.confirmations()[0].status,'rejected');
+  assert.deepEqual(g.reviews(),['IMAGE_SIGNAL_REQUIRES_CONFIRM']);
+ }finally{globalThis.fetch=inner;g.restore();}
+ // Private chat without a bot token: rejected, never dispatched.
+ const h=fixture({ai:IMAGE_ONLY});delete h.env.TELEGRAM_BOT_TOKEN;
+ try{
+  await routeTelegramSignal(photoMsg(66),h.env);
+  assert.equal(h.calls.length,0);assert.deepEqual(h.reviews(),['IMAGE_UNREADABLE'],'without a bot token the picture cannot even be read');
+ }finally{h.restore();}
+});
+
+test('IMAGE_SIGNAL_REQUIRES_CONFIRM has en/fa member text and the warning is localized',async()=>{
+ const {rejectionText}=await import('../site/src/signal-feedback.mjs');
+ const {confirmationMessage}=await import('../site/src/signal-confirmation.mjs');
+ assert.match(rejectionText('IMAGE_SIGNAL_REQUIRES_CONFIRM','en'),/^Signal not executed · IMAGE_SIGNAL_REQUIRES_CONFIRM\n.*tap Confirm in a private chat/);
+ assert.match(rejectionText('IMAGE_SIGNAL_REQUIRES_CONFIRM','fa'),/چت خصوصی/);
+ assert.match(confirmationMessage({kind:'image_only',lang:'fa',summary:'s',windowSeconds:300}),/فقط از روی تصویر چارت/);
+});
+
+test('captioned image signals are unchanged: an agreeing chart executes from the caption at once',async()=>{
+ const f=fixture({ai:CASE_A_CAPTION});
+ try{
+  await routeTelegramSignal(photoMsg(67,CASE_A_CAPTION),f.env);
+  assert.equal(f.warnings().length,0);assert.equal(f.calls.length,1);assert.equal(f.calls[0].order.reference_price,3731);
+ }finally{f.restore();}
 });

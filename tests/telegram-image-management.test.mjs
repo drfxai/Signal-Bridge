@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {routeTelegramSignal} from '../site/src/signal-routing.mjs';
+import {routeTelegramSignal,signalConfirmationCallback} from '../site/src/signal-routing.mjs';
 import {AgentHub} from '../worker/src/agent-hub.mjs';
 import {telegramImageRef,IMAGE_MAX_BYTES} from '../site/src/telegram-image-signal.mjs';
 
@@ -83,7 +83,7 @@ test('per-member freshness window is honoured and clamped',async()=>{
  try{assert.throws(()=>g.db.prepare("UPDATE member_signal_settings SET signal_max_age_seconds=99999").run(),/CHECK/);}finally{g.restore();}
 });
 
-test('chart photo without caption is transcribed once, parsed by the same parser and routed',async()=>{
+test('chart photo without caption is transcribed once, parsed by the same parser and opens only on Confirm',async()=>{
  const f=fixture({ai:CHART_TEXT});
  try{
   await routeTelegramSignal({update_id:1,message:privateMsg({message_id:50,photo:[{file_id:'small',width:90,height:60,file_size:900},{file_id:'big',width:1280,height:720,file_size:90000}]})},f.env);
@@ -91,10 +91,13 @@ test('chart photo without caption is transcribed once, parsed by the same parser
   const part=f.aiCalls[0].input.messages[0].content.find(p=>p.type==='image_url');
   assert.match(part.image_url.url,/^data:image\/png;base64,/);
   assert.equal(f.telegram.find(t=>t.method==='getFile').body.file_id,'big');
+  assert.equal(f.calls.length,0,'a chart-only reading never executes by itself');
+  const w=f.telegram.filter(t=>t.method==='sendMessage'&&t.body.reply_markup).at(-1).body;
+  assert.match(w.text,/read only from the chart image/);assert.match(w.text,/BUY XAUUSD/);assert.match(w.text,/Entry 3635–3645 · SL 3630/);
+  await signalConfirmationCallback({id:'cb',from:{id:CHAT},data:w.reply_markup.inline_keyboard[0][0].callback_data,message:{message_id:1,chat:{id:CHAT},text:w.text}},f.env);
   assert.equal(f.calls.length,1);
   assert.equal(f.calls[0].side,'BUY');assert.deepEqual(f.calls[0].order.entry_range,{min:3635,max:3645});assert.deepEqual(f.calls[0].order.take_profits,[3649,3655,3675]);assert.equal(f.calls[0].order.stop_loss,3630);
-  assert.match(f.feedbackText(),/Read from: chart image/);
-  assert.doesNotMatch(JSON.stringify(f.calls)+f.feedbackText(),/test-bot-token/);
+  assert.doesNotMatch(JSON.stringify(f.calls)+JSON.stringify(f.telegram),/test-bot-token/);
  }finally{f.restore();}
 });
 
