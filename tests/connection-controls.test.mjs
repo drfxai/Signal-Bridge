@@ -182,7 +182,7 @@ test('target lifecycle events are account-scoped, deduplicated and acknowledged 
 });
 test('authorized Telegram route preserves owner and deduplicates replies, unknown messages go to review',async()=>{
  const f=fixture();await f.request('/api/webhook/create',{});await f.request('/api/webhook/mode',{mode:'demo_execute',confirm:true});
- f.db.prepare("INSERT INTO member_signal_settings(user_id,telegram_chat_id,telegram_verified,telegram_to_mt5) VALUES ('usr_a','-100123',1,1)").run();
+ f.db.prepare("INSERT INTO member_signal_settings(user_id,telegram_chat_id,telegram_verified,telegram_to_mt5) VALUES ('usr_a','-100123',1,1)").run();f.db.prepare("UPDATE site_users SET telegram_id='9' WHERE id='usr_a'").run();
  const update={update_id:1,message:{message_id:20,date:Math.floor(Date.now()/1000),chat:{id:-100123},from:{id:9},text:'BUY GOLD\nSL: 2300\nTP1: 2350\nTP2: 2360'}};
  assert.equal((await routeTelegramSignal(update,f.env)).status,200);assert.equal(f.calls.length,1);assert.equal(f.calls[0].tenant_id,'usr_a');assert.equal(f.calls[0].execution_mode,'demo_execute');
  await routeTelegramSignal(update,f.env);assert.equal(f.calls.length,1);
@@ -347,7 +347,7 @@ test('members save an exact, case-sensitive gold symbol and route only new gold 
   assert.equal((await read(f.other)).symbol,null);
   await f.request('/api/webhook/create',{});
   await f.request('/api/webhook/mode',{mode:'demo_execute',confirm:true});
-  f.db.prepare("UPDATE member_signal_settings SET telegram_chat_id='-100123',telegram_verified=1,telegram_to_mt5=1 WHERE user_id='usr_a'").run();
+  f.db.prepare("UPDATE member_signal_settings SET telegram_chat_id='-100123',telegram_verified=1,telegram_to_mt5=1 WHERE user_id='usr_a'").run();f.db.prepare("UPDATE site_users SET telegram_id='9' WHERE id='usr_a'").run();
   const msg={chat:{id:-100123},from:{id:9},date:Math.floor(Date.now()/1000),text:'BUY GOLD\nSL: 2300\nTP1: 2350\nTF: 3\nEngines: Scalper, LIT, ICT'};
   await routeTelegramSignal({update_id:1,message:{...msg,message_id:20}},f.env);
   assert.equal(f.calls[0].symbol,'XAUUSD.p');

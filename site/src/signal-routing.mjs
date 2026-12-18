@@ -85,12 +85,19 @@ export async function routeTelegramSignal(update,env,ctx){
    if(result.ok===false&&result.error_code===400)await fetch('https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/sendMessage',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({chat_id:chatId,text,protect_content:true,reply_parameters:{message_id:msg.message_id}}),signal:AbortSignal.timeout(8000)});
   }catch{/* Delivery uncertainty must never repeat trade dispatch. */}
  }
- // Private chats must belong to their authenticated Telegram sender. Channel routes
- // use the verified chat ID; separate queries allow SQLite to use narrow indexes.
+ // Private chats must belong to their authenticated Telegram sender. Channel and group routes
+ // use the verified chat ID (group senders are checked per row below); separate queries allow
+ // SQLite to use narrow indexes.
  const privateChat=msg.chat?.type==='private';
  if(privateChat&&String(msg.from?.id||'')!==chatId)return Response.json({ok:true,ignored:'PRIVATE_SENDER_MISMATCH'});
  const ownership=privateChat?'u.telegram_id=?':'m.telegram_chat_id=?';
  const rows=await env.DB.prepare('SELECT m.*,sl.agent_id,u.telegram_id AS owner_telegram_id,'+ROUTE_MODE_SQL+' FROM member_signal_settings m JOIN site_users u ON u.id=m.user_id JOIN site_licenses sl ON sl.user_id=u.id WHERE '+ownership+" AND m.telegram_verified=1 AND m.telegram_to_mt5=1 AND u.status='active'").bind(chatId).all();if(!rows.results?.length){if(msg.chat?.type==='private'&&(imageRef||/BUY|SELL|GOLD|XAU|خرید|فروش|طلا/i.test(msg.text))){await later(()=>feedback('Telegram → MT5 is not enabled for your account. Open Mini App → Setup → Account & advanced options → Signal routing; verify your Telegram channel and enable Telegram → MT5. Then forward a fresh signal here.'));return Response.json({ok:true,ignored:'ROUTE_NOT_CONFIGURED'});}return null;}
+
+ // Groups and supergroups: only the route's owner, the chat itself (an anonymous admin) or a
+ // channel post may open, manage, close or edit trades. Checked per row, since several members
+ // can route one chat; anyone else is ignored silently (no group reply, no review row).
+ const groupSenderOk=row=>privateChat||msg.chat?.type==='channel'||String(msg.sender_chat?.id??'')===chatId||(!!row.owner_telegram_id&&!msg.sender_chat&&String(msg.from?.id??'')===String(row.owner_telegram_id));
+ const allowed=rows.results.filter(groupSenderOk);if(!allowed.length)return Response.json({ok:true,ignored:'GROUP_SENDER_NOT_AUTHORIZED'});
 
  // The picture is read at most once per update, and only for an authorized route.
  // A cross-check of a complete caption runs on a tighter budget than a chart-only reading;
@@ -195,7 +202,7 @@ export async function routeTelegramSignal(update,env,ctx){
   if(!parsed.ok){await reject(parsed.reason,parsed.detail);return;}
   await dispatch(parsed.signal,ref,origin);
  };
- const settled=await Promise.allSettled(rows.results.map(handleRow));
+ const settled=await Promise.allSettled(allowed.map(handleRow));
  // Any failure still fails the webhook so Telegram redelivers; commands are idempotent per source.
  const failed=settled.find(r=>r.status==='rejected');if(failed)throw failed.reason;
  return Response.json({ok:true,routed:true});

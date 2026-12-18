@@ -11,6 +11,7 @@
 | Cross-tenant data access | Tenant-scoped query enforcement, authorization integration tests |
 | LLM hallucinated instructions | Deterministic schema, no missing-value inference, policy engine outside AI |
 | Compromised Telegram account | Session validation, source allowlist, step-up trade-control approvals |
+| Non-owner member of a routed Telegram group | Per-route sender check: only the owner's account, anonymous admin (sent as the group) or channel posts can open/manage/edit; others ignored (`GROUP_SENDER_NOT_AUTHORIZED`) |
 | Broker outage/partial fill | Unknown state workflow; no blind submission retry |
 | Terminal account switch | Re-enroll/rebind account; refuse orders on mismatch |
 | Leaked broker credentials | Do not collect MT5 password for BYO deployments; encrypted vault for hosted if unavoidable |
