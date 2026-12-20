@@ -40,7 +40,7 @@ Channel signals with N subscribed members: members were dispatched one after ano
 | Case | Before | After |
 |---|---|---|
 | Caption complete, cross-check on | vision on the trade path, budget 8 s getFile + 8 s download + 12 s AI (≤ 28 s) | one 6 s budget (`TELEGRAM_CROSSCHECK_TIMEOUT_MS`); timeout → caption used, as when vision is unavailable; mismatch still needs Confirm |
-| Chart only | ≤ 28 s worst case; largest photo ≤ 2560 px | one 12 s budget; smallest photo with long side ≥ 1280 px (typically ~3–4× fewer bytes than 2560 px) → shorter download and vision input |
+| Chart only | ≤ 28 s worst case; largest photo ≤ 2560 px | one 12 s budget; smallest photo with long side ≥ 1280 px (typically ~3–4× fewer bytes than 2560 px) → shorter download and vision input; never opens before the owner taps Confirm |
 | Vision call itself | ~1.5–6 s (llama-4-scout) | unchanged — the dominant cost of any image signal |
 
 ## Biggest wins

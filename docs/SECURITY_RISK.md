@@ -12,6 +12,7 @@
 | LLM hallucinated instructions | Deterministic schema, no missing-value inference, policy engine outside AI |
 | Compromised Telegram account | Session validation, source allowlist, step-up trade-control approvals |
 | Non-owner member of a routed Telegram group | Per-route sender check: only the owner's account, anonymous admin (sent as the group) or channel posts can open/manage/edit; others ignored (`GROUP_SENDER_NOT_AUTHORIZED`) |
+| Misread chart image (vision model transcription error) | A signal read only from a chart image never auto-executes: the owner confirms the transcribed values privately (Confirm / Reject); no way to ask → rejected (`IMAGE_SIGNAL_REQUIRES_CONFIRM`); raw transcription kept for audit |
 | Broker outage/partial fill | Unknown state workflow; no blind submission retry |
 | Terminal account switch | Re-enroll/rebind account; refuse orders on mismatch |
 | Leaked broker credentials | Do not collect MT5 password for BYO deployments; encrypted vault for hosted if unavoidable |
