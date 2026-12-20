@@ -15,6 +15,7 @@
 | Broker outage/partial fill | Unknown state workflow; no blind submission retry |
 | Terminal account switch | Re-enroll/rebind account; refuse orders on mismatch |
 | Leaked broker credentials | Do not collect MT5 password for BYO deployments; encrypted vault for hosted if unavoidable |
+| Free-trial farming (new email/Telegram account, same MT5 account) | One trial per MT5 login + server, ever: the bind transaction claims a UNIQUE row in `ea_trial_claims`; a trial for an account that already had any licence bound is refused (`TRIAL_ALREADY_USED`); paid licences unaffected |
 
 ## Risk decision order
 1. Ensure route active and user explicitly opted in to requested execution mode.

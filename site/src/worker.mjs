@@ -17,6 +17,7 @@ import {memberControls} from './member-controls.mjs';
 import {tradeAnalyticsEndpoint} from './trade-analytics.mjs';
 import {relayTradingView,routeTelegramSignal,signalConfirmationCallback} from './signal-routing.mjs';
 import { createAndDispatch } from '../../worker/src/command.mjs';
+import { EA_LICENSE_PLANS } from '../../worker/src/ea-license.mjs';
 import { demoReadiness, testReadiness, makeConnectionTest } from './execution-control.mjs';
 import { SITE_HTML, SITE_CSS, SITE_JS, DESIGN_JS } from './ui.mjs';
 import { TAILWIND_CSS } from './tailwind.mjs';
@@ -31,7 +32,8 @@ import { scalperOverview, scalperCheckout, scalperPaid, scalperGrant, claimScalp
 
 const HEAD={'x-drfx-ui-release':UI_RELEASE,'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin','x-frame-options':'DENY','permissions-policy':'camera=(),microphone=(),geolocation=()'};
 const PRICES={quarterly:47,annual:165};
-const DURATION={trial:'+3 months',quarterly:'+3 months',annual:'+1 year'};
+// Licence lengths come from the one shared table (trial = 1 month from first MT5 activation).
+const DURATION=EA_LICENSE_PLANS;
 const ADMIN_ACTIONS=new Set(['gift_bridge_3m','suspend','resume','grant_trial','grant_quarterly','grant_annual','revoke_license','grant_scalper_1m','grant_scalper_3m']);
 const API_ORIGIN='https://drfx.company';
 const encoder=new TextEncoder();
@@ -124,7 +126,7 @@ const scalperHelpers=env=>({json,fail,readBody,limited,encryptCode,decryptCode,u
  }});
 async function licenseRecord(env,user){
  const row=await env.DB.prepare(
- "SELECT sl.encrypted_code,sl.nonce,sl.agent_id,el.plan,el.status,el.account_login,el.account_server,el.expires_at,el.activated_at,el.stars_plan " +
+ "SELECT sl.encrypted_code,sl.nonce,sl.agent_id,el.plan,el.status,el.account_login,el.account_server,el.expires_at,el.activated_at,el.stars_plan,el.bind_error " +
  "FROM site_licenses sl JOIN ea_licenses el ON el.id=sl.license_id WHERE sl.user_id=?"
  ).bind(user.id).first();
  if(row)return row;
@@ -143,6 +145,7 @@ async function profile(env,user){
  return {id:user.id,email:user.email||null,telegram:user.telegram_name||user.telegram_id||null,telegram_id:user.telegram_id||null,role:user.role,plan:user.plan,
   stars_plan:row.stars_plan||null,account_status:user.status,license_status:row.status,activated_at:row.activated_at,expires_at:row.expires_at,
   mt5_account:row.account_login?{login:row.account_login,server:row.account_server}:null,
+  license_error:!row.account_login&&row.bind_error?row.bind_error:null,
   activation_code:await decryptCode(env,row.encrypted_code,row.nonce),
   pricing:{quarterly:47,annual:165},indicator_delivery_ready:false,ex5_download_ready:true};
 }
@@ -370,7 +373,7 @@ async function rotateUserWebhook(req,env,user){
 }
 async function connectionDiagnostic(env,user){
  const row=await env.DB.prepare(
-  "SELECT sl.agent_id,el.status,el.plan,el.activated_at,el.expires_at,el.account_login,el.account_server," +
+  "SELECT sl.agent_id,el.status,el.plan,el.activated_at,el.expires_at,el.account_login,el.account_server,el.bind_error," +
   "a.status AS agent_status,a.last_connected_at FROM site_licenses sl " +
   "JOIN ea_licenses el ON el.id=sl.license_id JOIN agent_connections a ON a.id=sl.agent_id " +
   "WHERE sl.user_id=? LIMIT 1"
@@ -396,6 +399,7 @@ async function connectionDiagnostic(env,user){
  }
  return {agent_id:row.agent_id,license:row.status,agent_status:row.agent_status,plan:row.plan,
   mt5_bound:!!(row.account_login&&row.account_server),
+  license_error:!row.account_login&&row.bind_error?row.bind_error:null,
   mt5_account:row.account_login?{login:row.account_login,server:row.account_server}:null,
   last_handshake:row.last_connected_at||null,activated_at:row.activated_at||null,
   live_socket_verified:live,terminal_online:terminal,live_snapshot_available:snapshotAvailable,
