@@ -69,7 +69,7 @@ SignalBridge is a premium realtime bridge for traders who want **TradingView and
 | **3 Months** | **$47** | Full SignalBridge access |
 | **1 Year** | **$165** | Best annual value |
 
-No monthly paid plan is currently defined. New users start with **one full month free**.
+No monthly paid plan is currently defined. New users start with **one full month free**, counted from the first MT5 activation. The free trial is limited to one per MT5 account (login + server); paid plans can always be activated on any account.
 
 ## 🚀 Install in 3 steps
 

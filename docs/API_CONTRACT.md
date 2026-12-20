@@ -10,6 +10,7 @@ Updated: 2026-12-04. This is an integration guide, not a promise that every hist
 ## Current endpoints
 - `POST /v1/ingress/tradingview/<private_token>` — configured TradingView alert ingress.
 - `GET /v1/ea/ws` — direct EA TLS/WebSocket upgrade (`signalbridge-ea-v1`).
+  A licence binds to the first MT5 login + server that says `HELLO`. A **trial** licence (1 month from that first activation, `EA_LICENSE_PLANS.trial` in `worker/src/ea-license.mjs`) binds only if that account has never had any SignalBridge licence bound (trial or paid; table `ea_trial_claims`, server name compared case-insensitively, login without leading zeros); otherwise the hub answers `ERR|TRIAL_ALREADY_USED` and closes, and `/api/me` and `/api/connection/check` report `license_error: "TRIAL_ALREADY_USED"` while the licence is unbound. Paid licences always bind. Reconnecting the same licence on its own account is unchanged.
 - `GET /v1/dashboard/summary` and `GET /v1/dashboard/ws` — authenticated telemetry and read-only observer.
 - `POST /api/telegram/webhook` on `drfx.company` — verified Telegram bot updates.
 - `POST /api/payments/ipn` on `drfx.company` — payment notification with provider-side signature verification.

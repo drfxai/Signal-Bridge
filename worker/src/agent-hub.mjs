@@ -2,6 +2,7 @@ import {tradeComment} from './signal-metadata.mjs';
 import {memberPolicy,policyFields,validatePolicy} from './member-policy.mjs';
 import {ingestDealBatch} from './deal-history.mjs';
 import {hasDistanceLevels} from './pip-size.mjs';
+import {normalizeEaAccount} from './ea-license.mjs';
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 const RECEIPT_CACHE_MS=60_000;
 const RECEIPT_CACHE_LIMIT=128;
@@ -54,16 +55,40 @@ export class AgentHub{
  }
  async bindEaLicense(a,account,ws){
   // Atomic first-use claim. A stolen or reused code cannot attach another account.
-  const updated=await this.env.DB.prepare(
-   "UPDATE ea_licenses SET account_login=?,account_server=?,activated_at=CURRENT_TIMESTAMP, " +
-   "expires_at=datetime('now',COALESCE(initial_duration_override,duration_modifier)),last_connected_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP " +
-   "WHERE id=? AND agent_id=? AND status='active' AND activated_at IS NULL " +
-   "AND account_login IS NULL AND account_server IS NULL AND token_sha256=?"
-  ).bind(account.login,account.server,a.licenseId,a.agentId,a.licenseHash).run();
-  if(!updated?.success){ws.send('ERR|LICENSE_STORAGE_UNAVAILABLE');ws.close(1011,'license store unavailable');return false}
+  // One free trial per MT5 account: the same transaction claims the account's row in
+  // ea_trial_claims; a trial binds only if it holds that row, paid licences always bind.
+  const key=normalizeEaAccount(account.login,account.server);
+  const pending="id=? AND agent_id=? AND status='active' AND activated_at IS NULL "+
+   "AND account_login IS NULL AND account_server IS NULL AND token_sha256=?";
+  const owns="EXISTS (SELECT 1 FROM ea_trial_claims c WHERE c.account_login=? AND c.account_server=? AND c.license_id=ea_licenses.id)";
+  const ids=[a.licenseId,a.agentId,a.licenseHash];
+  let results;
+  try{
+   results=await this.env.DB.batch([
+    this.env.DB.prepare(
+     "INSERT INTO ea_trial_claims (account_login,account_server,license_id,plan) " +
+     "SELECT ?,?,id,plan FROM ea_licenses WHERE "+pending+" ON CONFLICT(account_login,account_server) DO NOTHING"
+    ).bind(key.login,key.server,...ids),
+    this.env.DB.prepare(
+     "UPDATE ea_licenses SET account_login=?,account_server=?,activated_at=CURRENT_TIMESTAMP, " +
+     "expires_at=datetime('now',COALESCE(initial_duration_override,duration_modifier)),last_connected_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,bind_error=NULL " +
+     "WHERE "+pending+" AND (plan<>'trial' OR "+owns+")"
+    ).bind(account.login,account.server,...ids,key.login,key.server),
+    this.env.DB.prepare(
+     "UPDATE ea_licenses SET bind_error='TRIAL_ALREADY_USED',updated_at=CURRENT_TIMESTAMP " +
+     "WHERE "+pending+" AND plan='trial' AND bind_error IS NULL AND NOT "+owns
+    ).bind(...ids,key.login,key.server)
+   ]);
+  }catch{results=null}
+  if(!Array.isArray(results)||results.some(r=>r?.success===false)){ws.send('ERR|LICENSE_STORAGE_UNAVAILABLE');ws.close(1011,'license store unavailable');return false}
   const row=await this.env.DB.prepare(
-   "SELECT account_login,account_server,status,expires_at FROM ea_licenses WHERE id=? AND agent_id=?"
-  ).bind(a.licenseId,a.agentId).first();
+   "SELECT account_login,account_server,status,expires_at,plan," +
+   "(SELECT c.license_id FROM ea_trial_claims c WHERE c.account_login=? AND c.account_server=?) AS claim_owner " +
+   "FROM ea_licenses WHERE id=? AND agent_id=?"
+  ).bind(key.login,key.server,a.licenseId,a.agentId).first();
+  if(row&&!row.account_login&&row.status==='active'&&row.plan==='trial'&&row.claim_owner&&row.claim_owner!==a.licenseId){
+   ws.send('ERR|TRIAL_ALREADY_USED');ws.close(1008,'trial already used on this MT5 account');return false;
+  }
   if(!row||row.status!=='active'||!row.expires_at||
    !Number.isFinite(Date.parse(row.expires_at.replace(' ','T')+'Z'))||Date.parse(row.expires_at.replace(' ','T')+'Z')<=Date.now()){
    ws.send('ERR|LICENSE_EXPIRED');ws.close(1008,'license expired');return false;
