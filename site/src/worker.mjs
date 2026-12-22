@@ -1393,7 +1393,7 @@ export default {
   if(url.pathname.startsWith('/api/')){
    if(!env?.DB)return fail('DATABASE_UNAVAILABLE',503);
    try{return await api(request,env,ctx)}catch(error){
-    console.error('site request failed',url.pathname,error?.name||'Error');
+    console.error('site request failed',url.pathname,error?.name||'Error',String(error?.message||'').slice(0,200));
     if(error?.message==='BAD_JSON'||error?.message==='BODY_TOO_LARGE'||error?.message==='INVALID_CURSOR')return fail(error.message,400);
     if(error?.message==='LICENSE_VAULT_NOT_CONFIGURED')return fail('LICENSING_NOT_READY',503);
     return fail('SERVICE_UNAVAILABLE',503);
