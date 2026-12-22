@@ -1,4 +1,5 @@
 import {memberExecutionSettings} from './member-policy.mjs';
+import {PENDING_TTL_MINUTES} from './retention.mjs';
 const POSITIVE=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
 const SYMBOL=/^[A-Z0-9][A-Z0-9._-]{0,31}$/;
 const MODES=new Set(['dry_run','demo_execute','test_execute']);
@@ -60,11 +61,11 @@ async function dispatchPayload(env,agentId,payload,commandId,currentStatus='PEND
 
 async function findExisting(env,{signalId,sourceType,sourceRef,agentId}){
  if(signalId){
-  const row=await env.DB.prepare('SELECT id,status,payload_json FROM commands WHERE signal_id=? AND agent_id=? LIMIT 1').bind(signalId,agentId).first();
+  const row=await env.DB.prepare('SELECT id,status,payload_json,created_at FROM commands WHERE signal_id=? AND agent_id=? LIMIT 1').bind(signalId,agentId).first();
   if(row)return row;
  }
  if(sourceType==='telegram'&&sourceRef){
-  const row=await env.DB.prepare("SELECT id,status,payload_json FROM commands WHERE source_type='telegram' AND source_ref=? AND agent_id=? LIMIT 1").bind(sourceRef,agentId).first();
+  const row=await env.DB.prepare("SELECT id,status,payload_json,created_at FROM commands WHERE source_type='telegram' AND source_ref=? AND agent_id=? LIMIT 1").bind(sourceRef,agentId).first();
   if(row)return row;
  }
  return null;
@@ -75,6 +76,15 @@ async function findExisting(env,{signalId,sourceType,sourceRef,agentId}){
 export async function createAndDispatch(env,{tenantId,agentId,sourceType,sourceRef,signalId=null,signal,mode='dry_run',commandId,settings=null}){
  if(!agentId)return {command_id:null,status:'NO_ROUTE',delivered:0,reason:'NO_ROUTE'};
  if(!env?.DB||!env?.AGENT_HUB)throw new Error('COMMAND_SERVICE_UNAVAILABLE');
+ // Retention law: the 5-minute cron and EA-reconnect replay delete stale
+ // PENDING commands; the guards below keep this hot path at two D1 statements
+ // while ensuring a stale command/signal is never delivered.
+ // A signal that already expired (or occurred over the TTL ago) is never
+ // turned into a fresh command by a late redelivery.
+ const signalExpiry=signal?.expires_at?Date.parse(signal.expires_at):0;
+ const signalOccurred=signal?.occurred_at?Date.parse(signal.occurred_at):0;
+ if((signalExpiry&&signalExpiry<=Date.now())||(signalOccurred&&signalOccurred<=Date.now()-PENDING_TTL_MINUTES*60_000))
+  return {command_id:null,status:'EXPIRED',delivered:0,reason:'SIGNAL_EXPIRED',duplicate:false};
 
  // Telegram commands are unique on (source_ref,agent_id) (idx_commands_telegram_source_unique),
  // so the INSERT below is the duplicate check: a redelivery conflicts and takes the raced
@@ -82,6 +92,10 @@ export async function createAndDispatch(env,{tenantId,agentId,sourceType,sourceR
  const insertDedupes=sourceType==='telegram'&&!!sourceRef&&!signalId;
  const prior=insertDedupes?null:await findExisting(env,{signalId,sourceType,sourceRef,agentId});
  if(prior){
+  if(prior.status==='PENDING'&&Date.parse(String(prior.created_at).replace(' ','T')+'Z')<=Date.now()-PENDING_TTL_MINUTES*60_000){
+   await env.DB.prepare("DELETE FROM commands WHERE id=? AND status='PENDING'").bind(prior.id).run();
+   return {command_id:prior.id,status:'EXPIRED',delivered:0,reason:'PENDING_TTL_EXPIRED',duplicate:true};
+  }
   if(prior.status==='PENDING'){
    const retry=await dispatchPayload(env,agentId,prior.payload_json,prior.id,prior.status);
    return {command_id:prior.id,...retry,duplicate:true};
@@ -105,6 +119,10 @@ export async function createAndDispatch(env,{tenantId,agentId,sourceType,sourceR
  if(inserted.meta?.changes!==1){
   const raced=await findExisting(env,{signalId,sourceType,sourceRef,agentId});
   if(!raced)throw new Error('COMMAND_CONFLICT_WITHOUT_RECORD');
+  if(raced.status==='PENDING'&&Date.parse(String(raced.created_at).replace(' ','T')+'Z')<=Date.now()-PENDING_TTL_MINUTES*60_000){
+   await env.DB.prepare("DELETE FROM commands WHERE id=? AND status='PENDING'").bind(raced.id).run();
+   return {command_id:raced.id,status:'EXPIRED',delivered:0,reason:'PENDING_TTL_EXPIRED',duplicate:true};
+  }
   if(raced.status==='PENDING'){
    const retry=await dispatchPayload(env,agentId,raced.payload_json,raced.id,raced.status);
    return {command_id:raced.id,...retry,duplicate:true};

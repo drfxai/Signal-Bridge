@@ -2,6 +2,7 @@ import { validateTradingView, ValidationError, stableStringify } from './validat
 import { authenticateAgent } from './agent-auth.mjs';
 import { authenticateEaLicense } from './ea-license.mjs';
 import { createAndDispatch, validateTestSignal } from './command.mjs';
+import { cleanupSignalHistory } from './retention.mjs';
 import { parseSignalMessage, telegramMessageFresh } from './signal-adapters.mjs';
 import { pipSizesFromEnv } from './pip-size.mjs';
 import { parseGodModeAlert } from './godmode-parser.mjs';
@@ -305,4 +306,9 @@ export async function handleRequest(request,env,ctx){
 
  return error('NOT_FOUND',404);
 }
-export default {fetch:handleRequest};
+export default {
+ fetch:handleRequest,
+ // Retention law cron: delete PENDING commands older than 5 minutes and trim
+ // signal history to the latest 100 records, even while every EA is offline.
+ async scheduled(_event,env,ctx){ctx.waitUntil(cleanupSignalHistory(env));}
+};
