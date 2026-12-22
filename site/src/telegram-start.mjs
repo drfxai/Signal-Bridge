@@ -13,7 +13,7 @@ export const START_COPY={
   steps:[
    ['Download the EA','Choose Signal Bridge or Scalper Pro and save its EX5 file to the computer that runs MetaTrader 5.'],
    ['Install in MetaTrader 5','Open File → Open Data Folder → MQL5 → Experts. Copy the EX5 here. In Navigator, right-click Expert Advisors, select Refresh and drag the EA onto your broker’s chart.'],
-   ['Activate your license','Signal Bridge: open the EA’s Inputs, paste your code into InpActivationCode and set InpGoldSymbol to the exact broker symbol. Allow https://signalbridge.drfx.online in Tools → Options → Expert Advisors → WebRequest. Scalper Pro: paste the key for your MT5 account into ENTER LICENCE KEY and press ACTIVATE. Enable Algo Trading in MT5.'],
+   ['Activate your license','Signal Bridge: open the EA’s Inputs, paste your code into InpActivationCode and set InpGoldSymbol to the exact broker symbol. Allow https://signalbridge.drfxai.top in Tools → Options → Expert Advisors → WebRequest. Scalper Pro: paste the key for your MT5 account into ENTER LICENCE KEY and press ACTIVATE. Enable Algo Trading in MT5.'],
    ['Create a TradingView alert','For Signal Bridge, open My account and create your personal TradingView webhook. Enable two-factor authentication in TradingView. Open Create alert, choose your indicator’s alert condition and paste the personal URL into Webhook URL. Use the alert message or template supplied by your Signal Bridge indicator.'],
    ['Verify on a demo account','Send a test alert and check TradingView’s Webhook status and MT5’s Experts tab. New personal webhooks start in preview mode. Enable execution in your account settings when you are ready to test it on demo.']
   ]
@@ -29,7 +29,7 @@ export const START_COPY={
   steps:[
    ['دانلود اکسپرت','فایل EX5 سیگنال بریج یا اسکلپر پرو را روی رایانه‌ای که متاتریدر ۵ روی آن اجرا می‌شود ذخیره کنید.'],
    ['نصب در متاتریدر ۵','مسیر File → Open Data Folder → MQL5 → Experts را باز کنید و فایل را کپی کنید. در Navigator روی Expert Advisors کلیک راست کنید، Refresh را بزنید و اکسپرت را روی چارت بروکر بکشید.'],
-   ['فعال‌سازی لایسنس','سیگنال بریج: در Inputs، کد را در InpActivationCode و نماد دقیق بروکر را در InpGoldSymbol وارد کنید. در Tools → Options → Expert Advisors نشانی https://signalbridge.drfx.online را در WebRequest مجاز کنید. اسکلپر پرو: کلید حساب MT5 را در ENTER LICENCE KEY وارد کنید و ACTIVATE را بزنید. Algo Trading را روشن کنید.'],
+   ['فعال‌سازی لایسنس','سیگنال بریج: در Inputs، کد را در InpActivationCode و نماد دقیق بروکر را در InpGoldSymbol وارد کنید. در Tools → Options → Expert Advisors نشانی https://signalbridge.drfxai.top را در WebRequest مجاز کنید. اسکلپر پرو: کلید حساب MT5 را در ENTER LICENCE KEY وارد کنید و ACTIVATE را بزنید. Algo Trading را روشن کنید.'],
    ['ساخت هشدار تریدینگ‌ویو','برای سیگنال بریج، از «حساب من» وب‌هوک شخصی بسازید. تأیید دومرحله‌ای را در تریدینگ‌ویو روشن کنید، در Create alert شرط هشدار اندیکاتور را انتخاب کنید، نشانی را در Webhook URL بچسبانید و از پیام یا قالب مخصوص اندیکاتور استفاده کنید.'],
    ['بررسی در حساب دمو','یک هشدار آزمایشی بفرستید و Webhook status تریدینگ‌ویو و تب Experts متاتریدر را بررسی کنید. وب‌هوک جدید در حالت پیش‌نمایش است. وقتی آماده بودید، اجرای معاملات را در تنظیمات حساب برای آزمایش دمو فعال کنید.']
   ]
@@ -44,7 +44,7 @@ export const START_COPY={
   steps:[
    ['EA dosyasını indirin','EX5 dosyasını MetaTrader 5’in çalıştığı bilgisayara kaydedin.'],
    ['MT5’e kurun','File → Open Data Folder → MQL5 → Experts yolunu açın ve EX5’i kopyalayın. Navigator → Expert Advisors bölümünde Refresh seçin ve EA’yı grafiğe ekleyin.'],
-   ['Lisansı etkinleştirin','Signal Bridge: Inputs bölümünde InpActivationCode ve aracı kurumunuzun tam InpGoldSymbol değerini girin. Tools → Options → Expert Advisors bölümünde https://signalbridge.drfx.online adresine WebRequest izni verin. Scalper Pro: ENTER LICENCE KEY alanına hesabınızın anahtarını girip ACTIVATE düğmesine basın. Algo Trading’i açın.'],
+   ['Lisansı etkinleştirin','Signal Bridge: Inputs bölümünde InpActivationCode ve aracı kurumunuzun tam InpGoldSymbol değerini girin. Tools → Options → Expert Advisors bölümünde https://signalbridge.drfxai.top adresine WebRequest izni verin. Scalper Pro: ENTER LICENCE KEY alanına hesabınızın anahtarını girip ACTIVATE düğmesine basın. Algo Trading’i açın.'],
    ['TradingView uyarısını oluşturun','Hesabım bölümünde kişisel webhook oluşturun. TradingView’de iki adımlı doğrulamayı etkinleştirin. Create alert bölümünde gösterge koşulunu seçin, URL’yi Webhook URL alanına ve göstergenin şablonunu Message alanına yapıştırın.'],
    ['Demo hesapta doğrulayın','Bir uyarı gönderin ve TradingView Webhook status ile MT5 Experts sekmesini kontrol edin. Yeni webhook önizleme modunda başlar. Hazır olduğunuzda demo için işlem yürütmeyi açın.']
   ]
@@ -59,7 +59,7 @@ export const START_COPY={
   steps:[
    ['Скачайте советник','Сохраните файл EX5 на компьютер с MetaTrader 5.'],
    ['Установите в MT5','Откройте File → Open Data Folder → MQL5 → Experts и скопируйте EX5. В Navigator обновите Expert Advisors через Refresh и добавьте советник на график.'],
-   ['Активируйте лицензию','Signal Bridge: в Inputs укажите InpActivationCode и точный символ брокера в InpGoldSymbol. В Tools → Options → Expert Advisors разрешите WebRequest для https://signalbridge.drfx.online. Scalper Pro: вставьте ключ счёта в ENTER LICENCE KEY и нажмите ACTIVATE. Включите Algo Trading.'],
+   ['Активируйте лицензию','Signal Bridge: в Inputs укажите InpActivationCode и точный символ брокера в InpGoldSymbol. В Tools → Options → Expert Advisors разрешите WebRequest для https://signalbridge.drfxai.top. Scalper Pro: вставьте ключ счёта в ENTER LICENCE KEY и нажмите ACTIVATE. Включите Algo Trading.'],
    ['Создайте оповещение TradingView','В аккаунте создайте личный вебхук. Включите двухфакторную аутентификацию в TradingView. В Create alert выберите условие индикатора, вставьте адрес в Webhook URL и шаблон индикатора в Message.'],
    ['Проверьте на демосчёте','Отправьте тестовое оповещение. Проверьте Webhook status в TradingView и вкладку Experts в MT5. Новый вебхук работает в режиме предпросмотра. Включите исполнение для теста на демосчёте, когда будете готовы.']
   ]
@@ -74,7 +74,7 @@ export const START_COPY={
   steps:[
    ['EA डाउनलोड करें','EX5 फ़ाइल उस कंप्यूटर पर सहेजें जहाँ MetaTrader 5 चलता है।'],
    ['MT5 में इंस्टॉल करें','File → Open Data Folder → MQL5 → Experts खोलें और EX5 कॉपी करें। Navigator में Expert Advisors रीफ़्रेश करें और EA को चार्ट पर लगाएँ।'],
-   ['लाइसेंस सक्रिय करें','Signal Bridge: Inputs में InpActivationCode और ब्रोकर का सटीक InpGoldSymbol डालें। Tools → Options → Expert Advisors में https://signalbridge.drfx.online को WebRequest की अनुमति दें। Scalper Pro: ENTER LICENCE KEY में खाते की कुंजी डालें और ACTIVATE दबाएँ। Algo Trading चालू करें।'],
+   ['लाइसेंस सक्रिय करें','Signal Bridge: Inputs में InpActivationCode और ब्रोकर का सटीक InpGoldSymbol डालें। Tools → Options → Expert Advisors में https://signalbridge.drfxai.top को WebRequest की अनुमति दें। Scalper Pro: ENTER LICENCE KEY में खाते की कुंजी डालें और ACTIVATE दबाएँ। Algo Trading चालू करें।'],
    ['TradingView अलर्ट बनाएँ','मेरा खाता में निजी वेबहुक बनाएँ। TradingView में दो-चरणीय सत्यापन चालू करें। Create alert में इंडिकेटर की शर्त चुनें, Webhook URL में पता और Message में इंडिकेटर का टेम्पलेट डालें।'],
    ['डेमो खाते पर जाँचें','टेस्ट अलर्ट भेजें। TradingView में Webhook status और MT5 में Experts टैब देखें। नया वेबहुक पूर्वावलोकन मोड में शुरू होता है। तैयार होने पर डेमो टेस्ट के लिए ऑर्डर निष्पादन चालू करें।']
   ]

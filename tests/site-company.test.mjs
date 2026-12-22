@@ -21,13 +21,13 @@ test('site modules compile; JS client is valid JavaScript',()=>{
 });
 test('site runtime exposes marketing HTML and assets without database',async()=>{
  for(const [path,type] of [['/','text/html'],['/assets/app.css','text/css'],['/assets/app.js','text/javascript']]){
-  const response=await handler.fetch(new Request('https://drfx.company'+path),{});
+  const response=await handler.fetch(new Request('https://drfxai.top'+path),{});
   assert.equal(response.status,200);
   assert.match(response.headers.get('content-type'),new RegExp(type));
  }
 });
 test('API fails closed without required D1',async()=>{
- const r=await handler.fetch(new Request('https://drfx.company/api/me'),{});
+ const r=await handler.fetch(new Request('https://drfxai.top/api/me'),{});
  assert.equal(r.status,503);
 });
 test('no live checkout when payment keys are absent',()=>{
@@ -100,26 +100,26 @@ test('first animation removed and second reimplemented at native display resolut
  assert.ok(SITE_JS.includes('navigator.connection?.saveData'));
  assert.ok(SITE_JS.includes('visibilitychange'));
  assert.ok(SITE_JS.includes('quadraticCurveTo'));
- const noOld=await handler.fetch(new Request('https://drfx.company/assets/media/48356-globe.mp4'),{});
+ const noOld=await handler.fetch(new Request('https://drfxai.top/assets/media/48356-globe.mp4'),{});
  assert.equal(noOld.status,404);
 });
 test('preserves account, pricing, MT5 setup and admin experience',()=>{
  for(const id of ['authOverlay','portalOverlay','adminPanel','sendEmail','verifyEmail','loginTelegram','serial','copySerial','rotateSerial','linkTelegram','adminRows','bottomJoin','loginOpen','lang'])assert.ok(SITE_HTML.includes('id="'+id+'"'),id);
  for(const route of ['/api/auth/email/start','/api/auth/email/verify','/api/auth/telegram/code','/api/me','/api/checkout'])assert.ok(worker.includes(route),route);
- assert.ok(SITE_HTML.includes('https://signalbridge.drfx.online'));
+ assert.ok(SITE_HTML.includes('https://signalbridge.drfxai.top'));
  assert.ok(SITE_CSS.includes('body[dir=rtl]'));
 });
 
 
 test('JS and CSS assets are cache-safe across production UI deploys',async()=>{
- const html=await handler.fetch(new Request('https://drfx.company/'),{});
+ const html=await handler.fetch(new Request('https://drfxai.top/'),{});
  assert.equal(html.status,200);
  assert.match(html.headers.get('cache-control'),/no-store/);
  const markup=await html.text();
  assert.match(markup,/\/assets\/app\.css\?v=[0-9a-z-]+/);
  assert.match(markup,/\/assets\/app\.js\?v=[0-9a-z-]+/);
  for(const p of ['/assets/app.css','/assets/app.js']){
-  const response=await handler.fetch(new Request('https://drfx.company'+p+'?v=20261028-fix-cache-navigation'),{});
+  const response=await handler.fetch(new Request('https://drfxai.top'+p+'?v=20261028-fix-cache-navigation'),{});
   assert.equal(response.status,200);
   assert.match(response.headers.get('cache-control'),/no-cache/);
  }
@@ -164,7 +164,7 @@ test('approved HTML is production-ready with self-hosted Tailwind and real membe
  assert.ok(SITE_HTML.includes('VISUAL PREVIEW'));
  assert.ok(SITE_HTML.includes('CHART PREVIEW'));
  assert.ok(DESIGN_JS.includes('XAUUSD BUY · PREVIEW'));
- const response=await handler.fetch(new Request('https://drfx.company/assets/tailwind.css'),{});
+ const response=await handler.fetch(new Request('https://drfxai.top/assets/tailwind.css'),{});
  assert.equal(response.status,200);
  assert.match(response.headers.get('content-type'),/text\/css/);
  assert.ok((await response.text()).length>18000);
@@ -181,7 +181,7 @@ test('live feature readiness is reflected honestly in account and checkout UI',a
  assert.match(SITE_JS,/Connection problem: your saved session has not been cleared/);
  assert.match(SITE_JS,/if\(e\.message==='UNAUTHENTICATED'\)\{state\.user=null;syncLoginEntry\(\);hide\('portalOverlay'\);openAuth\(\);\}/);
  assert.ok(SITE_HTML.includes('loaderFallback'));
- const r=await handler.fetch(new Request('https://drfx.company/api/config'),{DB:{},LICENSE_VAULT_KEY:'configured-but-not-shared'});
+ const r=await handler.fetch(new Request('https://drfxai.top/api/config'),{DB:{},LICENSE_VAULT_KEY:'configured-but-not-shared'});
  assert.equal(r.status,200);
  assert.deepEqual(await r.json(),{ok:true,email:false,telegram:false,payments:false,licensing:true,scalper:false,ea_hub:false,release:UI_RELEASE});
 });
@@ -221,8 +221,8 @@ test('Telegram website login refuses a 43-character EA serial before querying lo
   queries.push(sql);
   return {bind(){return this},async run(){return {success:true}},async first(){return {requests:1}}};
  }};
- const response=await handler.fetch(new Request('https://drfx.company/api/auth/telegram/code',{
-  method:'POST',headers:{origin:'https://drfx.company','content-type':'application/json'},
+ const response=await handler.fetch(new Request('https://drfxai.top/api/auth/telegram/code',{
+  method:'POST',headers:{origin:'https://drfxai.top','content-type':'application/json'},
   body:JSON.stringify({code:'A'.repeat(43)})
  }),{DB});
  assert.equal(response.status,400);
@@ -284,7 +284,7 @@ test('connection check never claims active socket or silently creates a demo tra
 
  assert.ok(worker.includes('runConnectionTest(req,env,user)'));
  assert.ok(SITE_HTML.includes('startTimedTest'));assert.ok(SITE_JS.includes('confirm:true'));
- const p=new Request('https://drfx.company/api/connection/test-demo',{method:'POST',headers:{origin:'https://drfx.company'}});
+ const p=new Request('https://drfxai.top/api/connection/test-demo',{method:'POST',headers:{origin:'https://drfxai.top'}});
  const r=await handler.fetch(p,{});
  assert.equal(r.status,503); // no D1 => endpoint cannot trade or authenticate
 });
@@ -312,8 +312,8 @@ test('unknown reusable credentials are denied without an account login',async()=
   queries.push(sql);
   return {bind(){return this},async run(){return {success:true}},async first(){return sql.includes('site_rate_limits')?{requests:1}:null}};
  }};
- const res=await handler.fetch(new Request('https://drfx.company/api/auth/telegram/code',{
-  method:'POST',headers:{origin:'https://drfx.company','content-type':'application/json'},
+ const res=await handler.fetch(new Request('https://drfxai.top/api/auth/telegram/code',{
+  method:'POST',headers:{origin:'https://drfxai.top','content-type':'application/json'},
   body:JSON.stringify({code:'A'.repeat(32)})
  }),{DB});
  assert.equal(res.status,401);

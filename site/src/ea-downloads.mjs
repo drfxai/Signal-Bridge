@@ -3,7 +3,7 @@ export const EA_RELEASES=Object.freeze({
  signalbridge:Object.freeze({filename:'DrFX_SignalBridge_EA.ex5',version:'0.33.0',bytes:356352,sha256:'0ffc8adbac7aab38e93a8d56312301513d011768c4de14e040e5d1c23a12d671',source:'https://github.com/drfxai/Signal-Bridge/releases/download/ea-v0.33.0/DrFX_SignalBridge_EA.ex5?verify=0ffc8ad'}),
  scalper:Object.freeze({filename:'DrFX_Scalper_Pro.ex5',version:'Current compiled build',bytes:207554,sha256:'a3f6ee91d469b6ba20eb07a59b43564f1dec54b0cceb6c67e62da3589a0ca815',source:'/downloads/DrFX_Scalper_Pro.ex5'})
 });
-export function eaDownloadCatalog(){return Object.fromEntries(Object.entries(EA_RELEASES).map(([product,r])=>[product,{version:r.version,url:'https://drfx.company/download/'+r.filename,format:'EX5',bytes:r.bytes,sha256:r.sha256}]))}
+export function eaDownloadCatalog(){return Object.fromEntries(Object.entries(EA_RELEASES).map(([product,r])=>[product,{version:r.version,url:'https://drfxai.top/download/'+r.filename,format:'EX5',bytes:r.bytes,sha256:r.sha256}]))}
 
 // Bound buffering to the reviewed binary size; reject HTML, source, truncation or replacement.
 export async function verifiedBinary(response,release){
@@ -25,7 +25,7 @@ export async function eaDownload(request,env){
  if(!release)return new Response('Not found',{status:404,headers});
  if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405,headers:{...headers,allow:'GET, HEAD'}});
  try{
-  const source=new Request(new URL(release.source,'https://drfx.company'),{signal:AbortSignal.timeout(20000),headers:{'user-agent':'DrFX-SignalBridge-Downloads','accept':'application/octet-stream'}});
+  const source=new Request(new URL(release.source,'https://drfxai.top'),{signal:AbortSignal.timeout(20000),headers:{'user-agent':'DrFX-SignalBridge-Downloads','accept':'application/octet-stream'}});
   const response=release.source.startsWith('/')?await env.ASSETS.fetch(source):await fetch(source);
   const bytes=await verifiedBinary(response,release);
   return new Response(request.method==='HEAD'?null:bytes,{headers:{...headers,'content-type':'application/octet-stream','content-disposition':'attachment; filename="'+release.filename+'"','content-length':String(bytes.length),'x-checksum-sha256':release.sha256}});

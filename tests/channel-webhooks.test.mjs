@@ -21,8 +21,8 @@ function fixture(){
  function prepared(sql,args=[]){return {bind(...values){return prepared(sql,values)},async first(){return db.prepare(sql).get(...args)||null},async all(){return {results:db.prepare(sql).all(...args)}},async run(){const r=exec(sql,...args);return {success:true,meta:{changes:Number(r.changes)}}}}}
  const env={DB:{prepare:sql=>prepared(sql),async batch(stmts){const out=[];for(const s of stmts)out.push(await s.run());return out}},
   LICENSE_VAULT_KEY:Buffer.alloc(32,7).toString('base64'),TELEGRAM_BOT_TOKEN:'123456:'+'a'.repeat(35),TELEGRAM_WEBHOOK_SECRET:'hook-secret-123456',TELEGRAM_BOT_USERNAME:'DrFXSignalBot'};
- const request=(path,body)=>handler.fetch(new Request('https://drfx.company'+path,{method:body===undefined?'GET':'POST',headers:{cookie:'__Host-drfx_session='+token,origin:'https://drfx.company','content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),env);
- const bot=update=>handler.fetch(new Request('https://drfx.company/api/telegram/webhook',{method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'hook-secret-123456'},body:JSON.stringify(update)}),env);
+ const request=(path,body)=>handler.fetch(new Request('https://drfxai.top'+path,{method:body===undefined?'GET':'POST',headers:{cookie:'__Host-drfx_session='+token,origin:'https://drfxai.top','content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),env);
+ const bot=update=>handler.fetch(new Request('https://drfxai.top/api/telegram/webhook',{method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'hook-secret-123456'},body:JSON.stringify(update)}),env);
  const tv=(url,body,type='application/json')=>handler.fetch(new Request(url,{method:'POST',headers:{'content-type':type},body}),env);
  return {db,env,request,bot,tv};
 }
@@ -63,7 +63,7 @@ test('bot added as admin -> chat listed -> unique webhook posts TradingView aler
   assert.equal(list.bot_username,'DrFXSignalBot');assert.match(list.add_links.channel,/startchannel=true&admin=post_messages/);
   assert.equal(list.chats.length,1);assert.equal(list.chats[0].title,'Gold <Signals>');assert.equal(list.chats[0].can_post,true);assert.equal(list.chats[0].webhook,null);
   const created=await (await f.request('/api/channels/webhook',{chat_id:CHAT})).json();
-  assert.equal(created.created,true);assert.match(created.url,/^https:\/\/drfx\.company\/tv\/ch\/[A-Za-z0-9_-]{43}$/);
+  assert.equal(created.created,true);assert.match(created.url,/^https:\/\/drfxai\.top\/tv\/ch\/[A-Za-z0-9_-]{43}$/);
   assert.ok(tg.calls.some(c=>c.method==='getChatMember'&&c.body.user_id===777));
   // same link is returned again and visible in the list; the token itself is never stored in clear text
   assert.equal((await (await f.request('/api/channels/webhook',{chat_id:CHAT})).json()).url,created.url);
@@ -109,8 +109,8 @@ test('only chat admins get a webhook; the bot needs the post permission; bad tok
   assert.match(tg.calls.filter(c=>['sendMessage','sendWidget'].includes(c.method)).at(-1).body.text,/Post messages/);
   assert.equal((await (await f.request('/api/channels/webhook',{chat_id:CHAT})).json()).error,'BOT_CANNOT_POST');
   assert.equal((await f.request('/api/channels/webhook',{chat_id:'abc'})).status,400);
-  assert.equal((await f.tv('https://drfx.company/tv/ch/short','{}')).status,404);
-  assert.equal((await f.tv('https://drfx.company/tv/ch/'+'z'.repeat(43),'{}')).status,404);
+  assert.equal((await f.tv('https://drfxai.top/tv/ch/short','{}')).status,404);
+  assert.equal((await f.tv('https://drfxai.top/tv/ch/'+'z'.repeat(43),'{}')).status,404);
   // Telegram refusing the post is reported and marks the chat
   await f.bot(added());
   const {url}=await (await f.request('/api/channels/webhook',{chat_id:CHAT})).json();
@@ -135,8 +135,8 @@ test('/channels lists chats as buttons and the cwh: button sends the webhook in 
   assert.ok(tg.calls.some(c=>c.method==='answerCallbackQuery'));
   const hook=tg.calls.filter(c=>['sendMessage','sendWidget'].includes(c.method)).at(-1).body;
   assert.match(hook.text,/TradingView webhook for “Gold &lt;Signals&gt;”/);
-  assert.match(hook.text,/<code>https:\/\/drfx\.company\/tv\/ch\/[A-Za-z0-9_-]{43}<\/code>/);
-  assert.equal(unpackWorkspaceView(JSON.parse(hook.chat_data)).buttons[0].url,'https://drfx.company/telegram?tab=channels');
+  assert.match(hook.text,/<code>https:\/\/drfxai\.top\/tv\/ch\/[A-Za-z0-9_-]{43}<\/code>/);
+  assert.equal(unpackWorkspaceView(JSON.parse(hook.chat_data)).buttons[0].url,'https://drfxai.top/telegram?tab=channels');
  }finally{tg.restore()}
 });
 

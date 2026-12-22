@@ -6,9 +6,9 @@ import worker from '../site/src/worker.mjs';
 import {EA_RELEASES,eaDownloadCatalog,verifiedBinary} from '../site/src/ea-downloads.mjs';
 
 const scalper=readFileSync(new URL('../site/public/downloads/DrFX_Scalper_Pro.ex5',import.meta.url));
-const req=(name,method='GET')=>new Request('https://drfx.company/download/'+name,{method});
+const req=(name,method='GET')=>new Request('https://drfxai.top/download/'+name,{method});
 test('catalog delivers reviewed EX5 files with integrity metadata and no license material',()=>{
- for(const r of Object.values(eaDownloadCatalog())){assert.match(r.url,/^https:\/\/drfx\.company\/download\/[^/]+\.ex5$/);assert.equal(r.format,'EX5');assert.match(r.sha256,/^[a-f0-9]{64}$/);assert.ok(r.bytes>4096)}
+ for(const r of Object.values(eaDownloadCatalog())){assert.match(r.url,/^https:\/\/drfxai\.top\/download\/[^/]+\.ex5$/);assert.equal(r.format,'EX5');assert.match(r.sha256,/^[a-f0-9]{64}$/);assert.ok(r.bytes>4096)}
  assert.equal(createHash('sha256').update(scalper).digest('hex'),EA_RELEASES.scalper.sha256);
  assert.equal(scalper.length,EA_RELEASES.scalper.bytes);
 });

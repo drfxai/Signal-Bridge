@@ -63,7 +63,7 @@ html[dir=rtl] .container{text-align:right}html[dir=rtl] .bar,html[dir=rtl] .rout
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 .mini-lang-picker{position:relative;z-index:80;direction:ltr}.mini-lang-chevron{font-size:19px;color:#aaaeaf}.lang-toggle[aria-expanded=true] .mini-lang-chevron{transform:rotate(180deg)}.mini-lang-options{position:absolute;top:calc(100% + 10px);right:0;max-height:min(370px,62dvh);overflow-y:auto;overscroll-behavior:contain;width:190px;z-index:90;border-radius:13px;border:1px solid #b39a637a;background:#10141cf7;box-shadow:0 20px 55px #000c;padding:8px;backdrop-filter:blur(15px)}.mini-lang-options[hidden]{display:none!important}.mini-lang-title{padding:8px;color:#ae9d80;font:750 10px ui-monospace,monospace;letter-spacing:.06em}.mini-lang-options button{display:flex;align-items:center;gap:9px;width:100%;min-height:46px;background:none;color:#e6e7eb;padding:8px;border:1px solid transparent;border-radius:8px;font-size:14px}.mini-lang-options button b{padding:5px;border:1px solid #a284465f;border-radius:5px;font-size:10px;color:#edd092}.mini-lang-options button i{margin-left:auto;color:#7ddfb5;font-style:normal;opacity:0}.mini-lang-options button[aria-pressed=true]{color:#ffe5b0;background:#d4af371d;border-color:#cfad6b37}.mini-lang-options button[aria-pressed=true] i{opacity:1}
 
-/* Match the premium globe language switcher on drfx.company. */
+/* Match the premium globe language switcher on drfxai.top. */
 .mini-globe-icon{width:18px;height:18px;color:#f3d18a;flex:none}
 .lang-toggle{height:43px;min-width:81px;max-width:none;padding:0 12px;gap:8px;border:1px solid #c19a5899;border-radius:999px;background:linear-gradient(145deg,#272117,#0d121c 85%);box-shadow:inset 0 1px #ffe4ad22,0 4px 16px #0007}
 .lang-toggle:focus-visible,.lang-toggle[aria-expanded=true]{border-color:#efc575;box-shadow:0 0 0 3px #d4af3723}
@@ -194,7 +194,7 @@ body:not([data-tab=home]) #miniAdminShortcut{display:none}
 ${ADMIN_HOME_HTML}
 <section class="tab-panel" data-panel="home" id="panel-home">
 <div class="mini-account-actions" role="group" aria-label="Account access">
- <a id="miniAuthAction" href="https://drfx.company/?auth=1" rel="noopener noreferrer" class="mini-account-action mini-account-action--auth"><span>Sign In / Sign Up</span><span aria-hidden="true">↗</span></a>
+ <a id="miniAuthAction" href="https://drfxai.top/?auth=1" rel="noopener noreferrer" class="mini-account-action mini-account-action--auth"><span>Sign In / Sign Up</span><span aria-hidden="true">↗</span></a>
  <button id="miniClientPortalAction" type="button" class="mini-account-action mini-account-action--portal"><span class="mini-account-dot" aria-hidden="true"></span><span>Client Portal</span><span aria-hidden="true">↗</span></button>
 </div>
  <div class="section-head"><h2 data-tr="command">Your dashboard</h2><small data-tr="privateCaption">PRIVATE ACCOUNT</small></div>
@@ -430,14 +430,14 @@ export const MINI_JS='const drfxStartCopy='+JSON.stringify(START_COPY)+';'+Strin
  function navigate(url){try{if(url.startsWith('https://t.me/')&&tg?.openTelegramLink)tg.openTelegramLink(url);else if(tg?.openLink)tg.openLink(url);else window.location.assign(url);}catch{window.location.assign(url);}}
  $('miniAuthAction').addEventListener('click',event=>{
   event.preventDefault();
-  navigate('https://drfx.company/?auth=1');
+  navigate('https://drfxai.top/?auth=1');
  });
  $('miniClientPortalAction').addEventListener('click',async()=>{
   if(state.user){show('home');return;}
   await offerBotLaunch();
   $('otpLogin').scrollIntoView({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches?'instant':'smooth',block:'center'});
  });
- $('openWebsite').addEventListener('click',()=>navigate('https://drfx.company'));
+ $('openWebsite').addEventListener('click',()=>navigate('https://drfxai.top'));
  async function api(path,body){
   const options={credentials:'same-origin',headers:{accept:'application/json'}};
   if(body!==undefined){options.method='POST';options.headers['content-type']='application/json';options.body=JSON.stringify(body);}
@@ -651,7 +651,7 @@ ${ADMIN_JS}
     await api('/api/auth/telegram/webapp',{init_data:tg.initData});
     await refresh('telegram');
    }else{
-    // Ordinary browsers may reuse an already-authenticated drfx.company cookie.
+    // Ordinary browsers may reuse an already-authenticated drfxai.top cookie.
     // Never manufacture Telegram identity when initData is absent.
     const signedIn=await refresh('session');
     if(!signedIn){

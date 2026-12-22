@@ -56,14 +56,14 @@ test('Three premium promotional image assets render without fake PnL, fills or e
   assert.ok(!svg.includes('99.9%'));
   assert.ok(!svg.includes('0.8s'));
   assert.ok(SITE_HTML.includes('/assets/promo/'+name));
-  const res=await handler.fetch(new Request('https://drfx.company/assets/promo/'+name),{});
+  const res=await handler.fetch(new Request('https://drfxai.top/assets/promo/'+name),{});
   assert.equal(res.status,200,name);
   assert.match(res.headers.get('content-type'),/image\/svg\+xml/);
   assert.match(await res.text(),/CONCEPT PREVIEW/);
  }
- const forbidden=await handler.fetch(new Request('https://drfx.company/assets/promo/not-real.svg'),{});
+ const forbidden=await handler.fetch(new Request('https://drfxai.top/assets/promo/not-real.svg'),{});
  assert.equal(forbidden.status,404);
- const i18n=await handler.fetch(new Request('https://drfx.company/assets/i18n.js'),{});
+ const i18n=await handler.fetch(new Request('https://drfxai.top/assets/i18n.js'),{});
  assert.equal(i18n.status,200);
  assert.match(await i18n.text(),/DrFXI18N/);
 });

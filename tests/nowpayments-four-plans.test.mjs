@@ -38,14 +38,14 @@ function setup(){
   NOWPAYMENTS_API_KEY:'MOCK_ONLY',NOWPAYMENTS_IPN_SECRET:'TEST_ONLY_IPN_SECRET',
   SCALPER_LICENSE_SECRET:'TEST_ONLY_SCALPER_SECRET'
  };
- const request=(url,body)=>worker.fetch(new Request('https://drfx.company'+url,{
+ const request=(url,body)=>worker.fetch(new Request('https://drfxai.top'+url,{
   method:body===undefined?'GET':'POST',
-  headers:{cookie:'__Host-drfx_session='+token,origin:'https://drfx.company','content-type':'application/json'},
+  headers:{cookie:'__Host-drfx_session='+token,origin:'https://drfxai.top','content-type':'application/json'},
   ...(body===undefined?{}:{body:JSON.stringify(body)})
  }),env);
  const ipn=(payload,{valid=true}={})=>{
   const signature=createHmac('sha512',env.NOWPAYMENTS_IPN_SECRET).update(JSON.stringify(sortDeep(payload))).digest('hex');
-  return worker.fetch(new Request('https://drfx.company/api/payments/ipn',{
+  return worker.fetch(new Request('https://drfxai.top/api/payments/ipn',{
    method:'POST',
    headers:{'content-type':'application/json','x-nowpayments-sig':valid?signature:'0'.repeat(128)},
    body:JSON.stringify(payload)
@@ -89,7 +89,7 @@ test('four paid products: user-bound invoice, verified IPN, no duplicate grant, 
    assert.equal(sent.order_id,order_id,c.name+' individual user-bound invoice');
    assert.equal(sent.price_amount,c.usd,c.name+' requested amount');
    assert.equal(sent.price_currency,'usd');
-   assert.equal(sent.ipn_callback_url,'https://drfx.company/api/payments/ipn');
+   assert.equal(sent.ipn_callback_url,'https://drfxai.top/api/payments/ipn');
 
    const payload={order_id,payment_id:'mock-payment-'+created.length,payment_status:'finished',price_amount:c.usd,price_currency:'usd'};
    const rejected=await f.ipn(payload,{valid:false});

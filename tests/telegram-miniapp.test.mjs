@@ -60,18 +60,18 @@ test('Telegram mini app renders premium UI and does not expose dummy metrics or 
  assert.ok(!MINI_JS.includes('initDataUnsafe'));
  assert.ok(!MINI_HTML.includes('API_KEY'));
  assert.ok(!MINI_HTML.includes('bot123'));
- const html=await worker.fetch(new Request('https://drfx.company/telegram'),{});
+ const html=await worker.fetch(new Request('https://drfxai.top/telegram'),{});
  assert.equal(html.status,200);
  assert.match(html.headers.get('content-security-policy'),/script-src 'self' https:\/\/telegram\.org/);
  assert.match(await html.text(),/SignalBridge Mini App/);
- const script=await worker.fetch(new Request('https://drfx.company/assets/telegram-mini.js'),{});
+ const script=await worker.fetch(new Request('https://drfxai.top/assets/telegram-mini.js'),{});
  assert.equal(script.status,200);
  assert.match(script.headers.get('content-type'),/text\/javascript/);
 });
 
 test('Telegram Mini App does not authenticate without BotFather secrets',async()=>{
- const r=await worker.fetch(new Request('https://drfx.company/api/auth/telegram/webapp',{
-  method:'POST',headers:{'origin':'https://drfx.company','content-type':'application/json'},body:JSON.stringify({init_data:'fake'})
+ const r=await worker.fetch(new Request('https://drfxai.top/api/auth/telegram/webapp',{
+  method:'POST',headers:{'origin':'https://drfxai.top','content-type':'application/json'},body:JSON.stringify({init_data:'fake'})
  }),{DB:{}});
  assert.equal(r.status,503);
  assert.deepEqual(await r.json(),{ok:false,error:'BOT_NOT_CONFIGURED'});

@@ -73,7 +73,7 @@ test('widget notices do not duplicate options in native messages',async()=>{
  await assert.rejects(sendBotNotice({}, {raw},'123','Please retry later.'),/Unsupported/);
  assert.deepEqual(methods,['sendWidget']);
 });
-function request(payload){return new Request('https://drfx.company/api/telegram/webhook',{method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'workspace-test-secret'},body:JSON.stringify(payload)})}
+function request(payload){return new Request('https://drfxai.top/api/telegram/webhook',{method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'workspace-test-secret'},body:JSON.stringify(payload)})}
 function query(action,from=123){return {widget_query:{id:'q',from:{id:from},chat:{id:123,type:'private'},message_id:10,type:{type:'data'},data:action}}}
 async function stub(fn){const original=globalThis.fetch,calls=[];globalThis.fetch=async(url,options)=>{calls.push({method:String(url).split('/').pop(),body:JSON.parse(options.body)});return Response.json({ok:true,result:String(url).endsWith('/getChatMember')?{status:'member'}:{message_id:1}})};try{return await fn(calls)}finally{globalThis.fetch=original}}
 test('command aliases open protected widgets without native keyboards',async()=>{
@@ -133,7 +133,7 @@ test('native Main Menu opens the same workspace as /menu',async()=>{
 test('channel detail keeps its controls and provides widget-only navigation',async()=>{
  const calls=[];
  const raw=async(e,method,body)=>calls.push({method,body});
- await sendBotNotice({}, {raw},'123','Your webhook <code>example</code>',{inline_keyboard:[[{text:'Manage in Mini App',web_app:{url:'https://drfx.company/telegram?tab=channels'}}]]},'channel-detail');
+ await sendBotNotice({}, {raw},'123','Your webhook <code>example</code>',{inline_keyboard:[[{text:'Manage in Mini App',web_app:{url:'https://drfxai.top/telegram?tab=channels'}}]]},'channel-detail');
  const body=calls[0].body;
  const view=unpackWorkspaceView(JSON.parse(body.chat_data));
  assert.equal(body.reply_markup,undefined);
@@ -194,14 +194,14 @@ test('widget routes Telegram links internally and external HTTPS links through o
  const element=id=>{if(!elements.has(id))elements.set(id,{});return elements.get(id)};
  const widget={chatData:widgetViewData({language:'fa',title:'پشتیبانی',buttons:[
   {label:'پشتیبانی',action:'link',url:'https://t.me/DrFXGOD'},
-  {label:'وب‌اپ',action:'link',url:'https://drfx.company/telegram'}
+  {label:'وب‌اپ',action:'link',url:'https://drfxai.top/telegram'}
  ]}),ready(){},onEvent(name,handler){events.set(name,handler)},
  openTelegramLink(url){calls.push(['telegram',url])},openLink(url){calls.push(['web',url])},
  request(action){calls.push(['request',action]);return Promise.resolve({result:'{}'})}};
  vm.runInNewContext(BOT_WORKSPACE_WIDGET_HTML.match(/<script>([\s\S]*?)<\/script>/)[1],
   {window:{TelegramWidget:widget},document:{getElementById:element}},{timeout:1000});
  element('action0').onclick();element('action1').onclick();
- assert.deepEqual(calls,[['telegram','https://t.me/DrFXGOD'],['web','https://drfx.company/telegram']]);
+ assert.deepEqual(calls,[['telegram','https://t.me/DrFXGOD'],['web','https://drfxai.top/telegram']]);
  widget.chatData=widgetViewData({page:'scalper-trial',language:'fa',title:'لایسنس رایگان'});events.get('chatDataChanged')();
  for(const n of [0,1,2,3])element('digit'+n).onclick();
  assert.equal(element('login').textContent,'1234');
@@ -325,8 +325,8 @@ test('download center inside bot chat provides both existing official EA downloa
   assert.ok(edit);
   assert.match(edit.body.text,/Download EA/);
   const all=edit.body.reply_markup.inline_keyboard.flat();
-  assert.ok(all.some(b=>b.url?.includes('drfx.company')&&/Signal Bridge/i.test(b.text)));
-  assert.ok(all.some(b=>b.url?.includes('drfx.company')&&/Scalper Pro/i.test(b.text)));
+  assert.ok(all.some(b=>b.url?.includes('drfxai.top')&&/Signal Bridge/i.test(b.text)));
+  assert.ok(all.some(b=>b.url?.includes('drfxai.top')&&/Scalper Pro/i.test(b.text)));
   assert.ok(all.some(b=>b.callback_data==='native:home'));
  }finally{globalThis.fetch=original}
 });

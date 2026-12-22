@@ -35,7 +35,7 @@ const PRICES={quarterly:47,annual:165};
 // Licence lengths come from the one shared table (trial = 1 month from first MT5 activation).
 const DURATION=EA_LICENSE_PLANS;
 const ADMIN_ACTIONS=new Set(['gift_bridge_3m','suspend','resume','grant_trial','grant_quarterly','grant_annual','revoke_license','grant_scalper_1m','grant_scalper_3m']);
-const API_ORIGIN='https://drfx.company';
+const API_ORIGIN='https://drfxai.top';
 const encoder=new TextEncoder();
 const json=(data,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{...HEAD,'content-type':'application/json; charset=utf-8',...extra}});
 const fail=(code,status=400)=>json({ok:false,error:code},status);
@@ -327,7 +327,7 @@ async function applyPlan(env,userId,plan,actorId){
 }
 // TradingView webhook credentials belong to the authenticated DrFX account.
 // Reuse the same D1 tenant/agent as its EA license; default to DRY RUN.
-const TV_ORIGIN='https://signalbridge.drfx.online/v1/ingress/tradingview/';
+const TV_ORIGIN='https://signalbridge.drfxai.top/v1/ingress/tradingview/';
 async function userWebhook(env,user,includeToken=true){
  const row=await env.DB.prepare(
   "SELECT w.connection_id,w.encrypted_token,w.nonce,w.created_at,c.delivery_mode,c.status FROM site_tradingview_webhooks w " +
@@ -675,7 +675,7 @@ let widgetSetupLast=0;
 async function reconcileWidgetBot(env){
  if(!env.TELEGRAM_BOT_TOKEN||!env.TELEGRAM_WEBHOOK_SECRET)return;
  if(Date.now()-widgetSetupLast<3600000)return;
- const target='https://drfx.company/api/telegram/webhook';
+ const target='https://drfxai.top/api/telegram/webhook';
  const current=await telegramWidgetApi(env,'getWebhookInfo',{});
  const existing=Array.isArray(current?.allowed_updates)?current.allowed_updates:[];
  const requiredUpdates=['message','callback_query','widget_query','my_chat_member','pre_checkout_query','channel_post','edited_channel_post','edited_message'];
@@ -686,7 +686,7 @@ async function reconcileWidgetBot(env){
    allowed_updates:allowed,drop_pending_updates:false,max_connections:10});
  }
  await telegramWidgetApi(env,'setMyCommands',{commands:BOT_COMMANDS_VISIBLE});
- await telegramWidgetApi(env,'setChatMenuButton',{menu_button:{type:'web_app',text:'Open DrFX Mini App',web_app:{url:'https://drfx.company/telegram'}}});
+ await telegramWidgetApi(env,'setChatMenuButton',{menu_button:{type:'web_app',text:'Open DrFX Mini App',web_app:{url:'https://drfxai.top/telegram'}}});
  widgetSetupLast=Date.now();
 }
 

@@ -24,7 +24,7 @@ export const SXM_PANEL_HTML = String.raw`<section class="tab-panel" data-panel="
   <button type="button" class="btn subtle" data-jump="trial" data-start-text="trial">Free trial</button>
  </div>
  <div class="card">
-  <h2>Install in four steps</h2><a class="btn primary" href="https://drfx.company/download/DrFX_Scalper_Pro.ex5" download>Download Scalper Pro · EX5 ↓</a>
+  <h2>Install in four steps</h2><a class="btn primary" href="https://drfxai.top/download/DrFX_Scalper_Pro.ex5" download>Download Scalper Pro · EX5 ↓</a>
   <ol class="list sxm-steps">
    <li><b>Download</b> the EA using the link above.</li>
    <li><b>Copy</b> it to MT5 → File → Open Data Folder → MQL5/Experts, then Refresh.</li>

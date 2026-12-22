@@ -13,9 +13,9 @@ const mocked=(methodData)=>async url=>{
 };
 const good={
  getMe:{id:123456789,is_bot:true,first_name:'DrFX Bot',username:'SignalBridgeDemoBot'},
- getWebhookInfo:{url:'https://drfx.company/api/telegram/webhook',pending_update_count:0,allowed_updates:['message','callback_query','widget_query','my_chat_member','channel_post','edited_channel_post','edited_message'],last_error_message:'private provider info'},
+ getWebhookInfo:{url:'https://drfxai.top/api/telegram/webhook',pending_update_count:0,allowed_updates:['message','callback_query','widget_query','my_chat_member','channel_post','edited_channel_post','edited_message'],last_error_message:'private provider info'},
  getMyCommands:[{command:'widget'},{command:'signal'},{command:'scalperwidget'},{command:'start'}],
- getChatMenuButton:{type:'web_app',text:'Open App',web_app:{url:'https://drfx.company/telegram'}}
+ getChatMenuButton:{type:'web_app',text:'Open App',web_app:{url:'https://drfxai.top/telegram'}}
 };
 test('Telegram diagnostics confirms real webhook and menu without leaking private fields',async()=>{
  const status=await telegramHealth(env,mocked(good),Date.now());
@@ -50,7 +50,7 @@ test('Telegram diagnostics detects missing webhook or wrong menu and wrong admin
  assert.equal(status.webhook_pending_updates,8);
 });
 test('Telegram diagnostics reports invalid webhook secret and bad token without leaking it',async()=>{
- const status=await telegramHealth({TELEGRAM_BOT_TOKEN:'invalid',TELEGRAM_WEBHOOK_SECRET:'https://drfx.company/api/telegram/webhook',ADMIN_TELEGRAM_ID:'12345'},
+ const status=await telegramHealth({TELEGRAM_BOT_TOKEN:'invalid',TELEGRAM_WEBHOOK_SECRET:'https://drfxai.top/api/telegram/webhook',ADMIN_TELEGRAM_ID:'12345'},
   mocked({}),Date.now()+122_000);
  assert.equal(status.configured,false);
  assert.equal(status.bot_token_valid,false);
@@ -60,7 +60,7 @@ test('Telegram diagnostics reports invalid webhook secret and bad token without 
  assert.equal(status.signal_updates_registered,false);
  assert.equal(status.widget_commands_registered,false);
  assert.equal(status.webhook_matches,false);
- assert.ok(!JSON.stringify(status).includes('https://drfx.company/api/telegram/webhook'));
+ assert.ok(!JSON.stringify(status).includes('https://drfxai.top/api/telegram/webhook'));
 });
 test('Telegram health endpoint retains per-IP rate-limit guard',()=>{
  const source=readFileSync(new URL('../site/src/worker.mjs',import.meta.url),'utf8');

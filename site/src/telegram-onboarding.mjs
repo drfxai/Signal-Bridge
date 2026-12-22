@@ -81,7 +81,7 @@ export function onboardingView(page, language, membership) {
   if(membership==='unavailable')return view(t('بررسی عضویت در دسترس نیست','Membership check unavailable'),t('کمی بعد دوباره تلاش کن.','Try again shortly.'),[button(t('بررسی دوباره','Check again'),'onboarding','primary')]);
   return view(t('عضویت در کانال DrFXAi','Join the DrFXAi channel'),t('برای دریافت کد ورود ابتدا عضو کانال شو. سپس عضویت را بررسی کن.','Join the channel, then check your membership to get your sign-in code.'),[link(t('عضویت در @DrFXAi','Join @DrFXAi'),'https://t.me/DrFXAi','primary'),button(t('بررسی عضویت','Check membership'),'onboarding','accent')]);
  }
- if(page==='access'||page==='app')return view(t('ورود به سیگنال بریج','Open Signal Bridge'),t('با کد ورود وارد حساب شو.','Use your sign-in code to access your account.'),[link(t('باز کردن وب‌اپ','Open Web App'),'https://drfx.company/telegram','primary'),link(t('باز کردن سایت','Open Website'),'https://drfx.company/?auth=1'),home]);
+ if(page==='access'||page==='app')return view(t('ورود به سیگنال بریج','Open Signal Bridge'),t('با کد ورود وارد حساب شو.','Use your sign-in code to access your account.'),[link(t('باز کردن وب‌اپ','Open Web App'),'https://drfxai.top/telegram','primary'),link(t('باز کردن سایت','Open Website'),'https://drfxai.top/?auth=1'),home]);
  if(page==='more')return view(t('تنظیمات و پشتیبانی','Settings & Support'),'',[
   button(t('انتخاب زبان','Language'),'language'),link(t('پشتیبانی در تلگرام','Telegram Support'),'https://t.me/DrFXGOD','accent'),button(t('پشتیبانی پرداخت','Payment Support'),'support'),
   button(t('سفارش‌های من','My Orders'),'orders:0'),button(t('اتصال حساب‌ها','Linked Accounts'),'link'),home]);

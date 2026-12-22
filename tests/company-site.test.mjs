@@ -14,21 +14,21 @@ test('premium site assets parse, include subscription tiers and no exposed secre
 });
 
 test('worker serves landing and styling without a database, but fails closed for API',async()=>{
- const page=await worker.fetch(new Request('https://drfx.company/'),{});
+ const page=await worker.fetch(new Request('https://drfxai.top/'),{});
  assert.equal(page.status,200);
  assert.match(await page.text(),/SignalBridge/);
- const css=await worker.fetch(new Request('https://drfx.company/assets/app.css'),{});
+ const css=await worker.fetch(new Request('https://drfxai.top/assets/app.css'),{});
  assert.equal(css.status,200);
- const api=await worker.fetch(new Request('https://drfx.company/api/me'),{});
+ const api=await worker.fetch(new Request('https://drfxai.top/api/me'),{});
  assert.equal(api.status,503);
  assert.equal((await api.json()).error,'DATABASE_UNAVAILABLE');
 });
 
 test('no payment entitlement without a verified IPN and provider configuration',async()=>{
  const env={DB:{},LICENSE_VAULT_KEY:null};
- const config=await worker.fetch(new Request('https://drfx.company/api/config'),env);
+ const config=await worker.fetch(new Request('https://drfxai.top/api/config'),env);
  assert.equal((await config.json()).payments,false);
- const res=await worker.fetch(new Request('https://drfx.company/api/payments/ipn',{method:'POST'}),env);
+ const res=await worker.fetch(new Request('https://drfxai.top/api/payments/ipn',{method:'POST'}),env);
  assert.equal(res.status,503);
  assert.equal((await res.json()).error,'PAYMENTS_NOT_CONFIGURED');
 });

@@ -13,7 +13,7 @@ function fixture(){
  for(const [id,role,name,telegram] of [[owner,'admin','Owner','123'],[member,'user','Member','456'],[otherAdmin,'admin','Second','789']]){run('INSERT INTO site_users(id,email,telegram_id,telegram_name,role) VALUES (?,?,?,?,?)',id,name+'@example.test',telegram,name,role);run("INSERT INTO site_sessions(token_hash,user_id,expires_at) VALUES (?,?,datetime('now','+1 day'))",digest(id.slice(-1).repeat(43)),id)}
  function prepared(sql,args=[]){return {bind(...a){return prepared(sql,a)},async first(){return db.prepare(sql).get(...args)||null},async all(){return {results:db.prepare(sql).all(...args)}},async run(){return {success:true,meta:{changes:Number(run(sql,...args).changes)}}}}}
  const env={ADMIN_EMAIL:'Owner@example.test',LICENSE_VAULT_KEY:Buffer.alloc(32,9).toString('base64'),SCALPER_LICENSE_SECRET:'test-secret',DB:{prepare:sql=>prepared(sql),async batch(stmts){db.exec('BEGIN');try{const out=[];for(const s of stmts)out.push(await s.run());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}}};
- const request=(path,{user=owner,body,method}={})=>worker.fetch(new Request('https://drfx.company'+path,{method:method||(body===undefined?'GET':'POST'),headers:{...(user?{cookie:'__Host-drfx_session='+user.slice(-1).repeat(43)}:{}),origin:'https://drfx.company','content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),env);
+ const request=(path,{user=owner,body,method}={})=>worker.fetch(new Request('https://drfxai.top'+path,{method:method||(body===undefined?'GET':'POST'),headers:{...(user?{cookie:'__Host-drfx_session='+user.slice(-1).repeat(43)}:{}),origin:'https://drfxai.top','content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),env);
  return {db,run,owner,member,otherAdmin,env,request};
 }
 
@@ -102,17 +102,17 @@ test('online counts require fresh matching EA sockets and distinguish demo, live
   f.env.AGENT_HUB={idFromName:id=>id,get:id=>({fetch:async()=>{
    const i=licenses.findIndex(l=>l.agent_id===id),row=licenses[i];return Response.json({clients:[{agent_id:id,client_type:'ea',terminal_online:true,last_seen_at:new Date(Date.now()-(i===2?90001:0)).toISOString(),account:{login:row.account_login,server:'Broker',mode:i===0?'DEMO':'LIVE'}}]})
   }})};
-  const page=await adminConnections(f.env,new URL('https://drfx.company/api/admin/connections?limit=2'));assert.equal(page.counts.online,2);assert.equal(page.counts.demo,1);assert.equal(page.counts.live,1);assert.equal(page.has_more,true);
-  const next=await adminConnections(f.env,new URL('https://drfx.company/api/admin/connections?cursor='+page.next_cursor));assert.equal(next.counts.online,0);assert.equal(next.counts.checked,1);assert.equal(next.has_more,false);
+  const page=await adminConnections(f.env,new URL('https://drfxai.top/api/admin/connections?limit=2'));assert.equal(page.counts.online,2);assert.equal(page.counts.demo,1);assert.equal(page.counts.live,1);assert.equal(page.has_more,true);
+  const next=await adminConnections(f.env,new URL('https://drfxai.top/api/admin/connections?cursor='+page.next_cursor));assert.equal(next.counts.online,0);assert.equal(next.counts.checked,1);assert.equal(next.has_more,false);
   f.env.AGENT_HUB.get=id=>({fetch:async()=>Response.json({clients:[{agent_id:id,client_type:'observer',terminal_online:true,last_seen_at:new Date().toISOString(),account:{login:'wrong',server:'Broker',mode:'DEMO'}}]})});
-  assert.equal((await adminConnections(f.env,new URL('https://drfx.company'))).counts.online,0);
-  f.env.AGENT_HUB.get=()=>({fetch:async()=>{throw Error('unavailable')}});const failed=await adminConnections(f.env,new URL('https://drfx.company'));assert.equal(failed.counts.online,0);assert.equal(failed.counts.unavailable,3);
+  assert.equal((await adminConnections(f.env,new URL('https://drfxai.top'))).counts.online,0);
+  f.env.AGENT_HUB.get=()=>({fetch:async()=>{throw Error('unavailable')}});const failed=await adminConnections(f.env,new URL('https://drfxai.top'));assert.equal(failed.counts.online,0);assert.equal(failed.counts.unavailable,3);
  }finally{f.db.close()}
 });
 
 test('private Telegram /Signal Bridge returns only the signed sender license; groups are ignored',async()=>{
  const f=fixture(),real=globalThis.fetch,sent=[];f.env.TELEGRAM_BOT_TOKEN='bot-test';f.env.TELEGRAM_WEBHOOK_SECRET='test-webhook-secret';globalThis.fetch=async(url,init)=>{assert.match(String(url),/^https:\/\/api.telegram.org\/botbot-test\//);sent.push(JSON.parse(init.body));return Response.json({ok:true,result:{}})};
- const webhook=body=>worker.fetch(new Request('https://drfx.company/api/telegram/webhook',{method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'test-webhook-secret'},body:JSON.stringify(body)}),f.env);
+ const webhook=body=>worker.fetch(new Request('https://drfxai.top/api/telegram/webhook',{method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':'test-webhook-secret'},body:JSON.stringify(body)}),f.env);
  try{
   const own=await(await f.request('/api/admin/licenses?product=signalbridge')).json();
   assert.equal((await webhook({message:{chat:{id:123,type:'private'},from:{id:123},text:'/Signal Bridge'}})).status,200);assert.ok(sent.some(x=>x.chat_id==='123'&&(x.caption||x.text||'').includes(own.license.activation_code)));
