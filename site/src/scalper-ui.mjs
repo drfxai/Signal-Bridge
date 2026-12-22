@@ -1,5 +1,5 @@
 import {PRODUCT_ART_URLS} from './product-art.mjs';
-// DrFX Scalper Pro on drfx.company: website showcase, product suite, portal tabs and the
+// DrFX Scalper Pro on drfxai.top: website showcase, product suite, portal tabs and the
 // licence purchase pane. Composed into SITE_HTML / SITE_CSS / SITE_JS by ui.mjs.
 const PRICE = { m1: 19, m3: 49 };
 

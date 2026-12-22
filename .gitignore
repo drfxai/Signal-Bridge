@@ -32,3 +32,7 @@ artifacts/
 *.sqlite
 *.sqlite3
 *.db-journal
+
+# Database backups (never commit)
+backup-*.sql
+*.sql.bak

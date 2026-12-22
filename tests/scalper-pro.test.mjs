@@ -33,11 +33,11 @@ function fixture(extra={}){
  function prepared(sql,args=[]){return {bind(...values){return prepared(sql,values)},async first(){return db.prepare(sql).get(...args)||null},async all(){return {results:db.prepare(sql).all(...args)}},async run(){const r=exec(sql,...args);return {success:true,meta:{changes:Number(r.changes)}}}}}
  const env={DB:{prepare:sql=>prepared(sql),async batch(stmts){db.exec('BEGIN');try{const result=[];for(const s of stmts)result.push(await s.run());db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}}},
   LICENSE_VAULT_KEY:Buffer.alloc(32,9).toString('base64'),SCALPER_LICENSE_SECRET:'test-secret',NOWPAYMENTS_API_KEY:'np',NOWPAYMENTS_IPN_SECRET:'ipn',...extra};
- const request=(path,body)=>handler.fetch(new Request('https://drfx.company'+path,{method:body===undefined?'GET':'POST',headers:{cookie:'__Host-drfx_session='+token,origin:'https://drfx.company','content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),env);
+ const request=(path,body)=>handler.fetch(new Request('https://drfxai.top'+path,{method:body===undefined?'GET':'POST',headers:{cookie:'__Host-drfx_session='+token,origin:'https://drfxai.top','content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),env);
  return {db,env,request};
 }
 const sortDeep=v=>Array.isArray(v)?v.map(sortDeep):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,sortDeep(v[k])])):v;
-const ipn=(env,body)=>handler.fetch(new Request('https://drfx.company/api/payments/ipn',{method:'POST',headers:{'content-type':'application/json','x-nowpayments-sig':createHmac('sha512','ipn').update(JSON.stringify(sortDeep(body))).digest('hex')},body:JSON.stringify(body)}),env);
+const ipn=(env,body)=>handler.fetch(new Request('https://drfxai.top/api/payments/ipn',{method:'POST',headers:{'content-type':'application/json','x-nowpayments-sig':createHmac('sha512','ipn').update(JSON.stringify(sortDeep(body))).digest('hex')},body:JSON.stringify(body)}),env);
 
 test('checkout validates plan and MT5 account, then a verified payment issues one account-bound key',async()=>{
  const f=fixture(),real=globalThis.fetch,sent=[];

@@ -2,7 +2,7 @@ import {onboardingView,widgetText} from './telegram-onboarding.mjs';
 import {STAR_PLANS,TELEGRAM_STORE_PLANS,starPlanLabel,starPrice} from './telegram-commerce.mjs';
 import {START_COPY,START_LANGUAGES,DOWNLOADS,SUPPORT_URL,COMMUNITY_URL} from './telegram-start.mjs';
 
-const MINI='https://drfx.company/telegram';
+const MINI='https://drfxai.top/telegram';
 const nav=(text,page,style)=>({text,callback_data:'native:'+page,...(style?{style}:{})});
 const app=(text,view='',plan='')=>({text,web_app:{url:MINI+(view?'?view='+view:'')+(plan?'&plan='+plan:'')}});
 const link=(text,url)=>({text,url});

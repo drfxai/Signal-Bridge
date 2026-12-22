@@ -36,7 +36,7 @@ function fakeDB(){
  return {DB,preferences,sqlCalls};
 }
 function botRequest(payload){
- return new Request('https://drfx.company/api/telegram/webhook',{
+ return new Request('https://drfxai.top/api/telegram/webhook',{
   method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':SECRET},
   body:JSON.stringify(payload)
  });

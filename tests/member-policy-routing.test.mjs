@@ -7,6 +7,8 @@ import {readFileSync} from 'node:fs';
 test('approved exit policy defaults and invalid profiles fail closed',()=>{
  assert.deepEqual(DEFAULT_POLICY,{tp1:'BE',tp2:'CLOSE',tp3:'OFF',partial_percent:50,be_buffer_points:0});
  assert.equal(policyFields(validatePolicy(DEFAULT_POLICY)),'BE|CLOSE|OFF|50|0');
+ // S6 exit policy stored for members: hold at TP1, trail at TP2, close at TP3.
+ assert.equal(policyFields(validatePolicy({tp1:'OFF',tp2:'TRAIL',tp3:'CLOSE',partial_percent:50,be_buffer_points:0})),'OFF|TRAIL|CLOSE|50|0');
  for(const p of [{...DEFAULT_POLICY,tp2:'OFF'},{...DEFAULT_POLICY,partial_percent:100},{...DEFAULT_POLICY,be_buffer_points:-1},{...DEFAULT_POLICY,tp1:'OPEN'},{...DEFAULT_POLICY,extra:true}])assert.throws(()=>validatePolicy(p));
 });
 test('common text, multilingual numbers and explicit JSON adapt without guessing stop or target',()=>{

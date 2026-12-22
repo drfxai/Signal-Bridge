@@ -25,7 +25,7 @@ test('responsive website exposes exactly two account actions: unified authentica
 test('Telegram Mini App has unified sign in/up and an authenticated Client Portal action',()=>{
  for(const id of ['miniAuthAction','miniClientPortalAction'])
   assert.equal((MINI_HTML.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
- assert.match(MINI_HTML,/id="miniAuthAction"[^>]*href="https:\/\/drfx\.company\/\?auth=1"/);
+ assert.match(MINI_HTML,/id="miniAuthAction"[^>]*href="https:\/\/drfxai\.top\/\?auth=1"/);
  assert.match(MINI_HTML,/id="miniClientPortalAction"/);
  assert.match(MINI_HTML,/\.mini-account-actions\{display:grid;grid-template-columns:1fr 1fr/);
  assert.doesNotThrow(()=>new vm.Script(MINI_JS,{filename:'mini.js'}));

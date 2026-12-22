@@ -29,13 +29,14 @@ import { I18N_JS } from './i18n.mjs';
 import { PROMO_ASSETS } from './promo.mjs';
 import { ALERT_TEMPLATE, ensureChannelWebhook, channelApi, channelIngest, onBotMembership, channelsCommand, channelCallback, CHANNEL_HOOK_PATH } from './channel-webhooks.mjs';
 import { scalperOverview, scalperCheckout, scalperPaid, scalperGrant, claimScalperTrial, SCALPER_PLANS } from './scalper.mjs';
+import { GOD_MODE_QUANT_HTML } from './god-mode-quant.mjs';
 
 const HEAD={'x-drfx-ui-release':UI_RELEASE,'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin','x-frame-options':'DENY','permissions-policy':'camera=(),microphone=(),geolocation=()'};
 const PRICES={quarterly:47,annual:165};
 // Licence lengths come from the one shared table (trial = 1 month from first MT5 activation).
 const DURATION=EA_LICENSE_PLANS;
 const ADMIN_ACTIONS=new Set(['gift_bridge_3m','suspend','resume','grant_trial','grant_quarterly','grant_annual','revoke_license','grant_scalper_1m','grant_scalper_3m']);
-const API_ORIGIN='https://drfx.company';
+const API_ORIGIN='https://drfxai.top';
 const encoder=new TextEncoder();
 const json=(data,status=200,extra={})=>new Response(JSON.stringify(data),{status,headers:{...HEAD,'content-type':'application/json; charset=utf-8',...extra}});
 const fail=(code,status=400)=>json({ok:false,error:code},status);
@@ -327,7 +328,7 @@ async function applyPlan(env,userId,plan,actorId){
 }
 // TradingView webhook credentials belong to the authenticated DrFX account.
 // Reuse the same D1 tenant/agent as its EA license; default to DRY RUN.
-const TV_ORIGIN='https://signalbridge.drfx.online/v1/ingress/tradingview/';
+const TV_ORIGIN='https://signalbridge.drfxai.top/v1/ingress/tradingview/';
 async function userWebhook(env,user,includeToken=true){
  const row=await env.DB.prepare(
   "SELECT w.connection_id,w.encrypted_token,w.nonce,w.created_at,c.delivery_mode,c.status FROM site_tradingview_webhooks w " +
@@ -675,7 +676,7 @@ let widgetSetupLast=0;
 async function reconcileWidgetBot(env){
  if(!env.TELEGRAM_BOT_TOKEN||!env.TELEGRAM_WEBHOOK_SECRET)return;
  if(Date.now()-widgetSetupLast<3600000)return;
- const target='https://drfx.company/api/telegram/webhook';
+ const target='https://drfxai.top/api/telegram/webhook';
  const current=await telegramWidgetApi(env,'getWebhookInfo',{});
  const existing=Array.isArray(current?.allowed_updates)?current.allowed_updates:[];
  const requiredUpdates=['message','callback_query','widget_query','my_chat_member','pre_checkout_query','channel_post','edited_channel_post','edited_message'];
@@ -686,7 +687,7 @@ async function reconcileWidgetBot(env){
    allowed_updates:allowed,drop_pending_updates:false,max_connections:10});
  }
  await telegramWidgetApi(env,'setMyCommands',{commands:BOT_COMMANDS_VISIBLE});
- await telegramWidgetApi(env,'setChatMenuButton',{menu_button:{type:'web_app',text:'Open DrFX Mini App',web_app:{url:'https://drfx.company/telegram'}}});
+ await telegramWidgetApi(env,'setChatMenuButton',{menu_button:{type:'web_app',text:'Open DrFX Mini App',web_app:{url:'https://drfxai.top/telegram'}}});
  widgetSetupLast=Date.now();
 }
 
@@ -1371,6 +1372,7 @@ export default {
   const art=productArt(url.pathname,request.method);if(art)return art;
   if(url.pathname.startsWith('/download/'))return eaDownload(request,env);
   if(request.method==='GET'&&url.pathname==='/')return new Response(SITE_HTML,{headers:{...HEAD,'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'; upgrade-insecure-requests"}});
+  if(request.method==='GET'&&(url.pathname==='/god-mode-quant'||url.pathname==='/god-mode-quant/'))return new Response(GOD_MODE_QUANT_HTML,{headers:{...HEAD,'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'self'; img-src 'self' data: https://i.ytimg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; frame-src https://www.youtube-nocookie.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'; upgrade-insecure-requests"}});
   if(request.method==='GET'&&(url.pathname==='/telegram'||url.pathname==='/telegram/'))return new Response(MINI_HTML,{headers:{...HEAD,'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'none'; script-src 'self' https://telegram.org; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"}});
   if(request.method==='GET'&&url.pathname==='/assets/i18n.js')return asset(I18N_JS,'text/javascript; charset=utf-8');
   if(request.method==='GET'&&url.pathname.startsWith('/assets/promo/')){
@@ -1391,7 +1393,7 @@ export default {
   if(url.pathname.startsWith('/api/')){
    if(!env?.DB)return fail('DATABASE_UNAVAILABLE',503);
    try{return await api(request,env,ctx)}catch(error){
-    console.error('site request failed',url.pathname,error?.name||'Error');
+    console.error('site request failed',url.pathname,error?.name||'Error',String(error?.message||'').slice(0,200));
     if(error?.message==='BAD_JSON'||error?.message==='BODY_TOO_LARGE'||error?.message==='INVALID_CURSOR')return fail(error.message,400);
     if(error?.message==='LICENSE_VAULT_NOT_CONFIGURED')return fail('LICENSING_NOT_READY',503);
     return fail('SERVICE_UNAVAILABLE',503);

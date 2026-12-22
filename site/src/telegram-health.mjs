@@ -1,7 +1,7 @@
 // Security-filtered Telegram configuration diagnostics.
 // Never return, log or reflect BotFather tokens, webhook secrets or Telegram user identities.
-const EXPECTED_WEBHOOK='https://drfx.company/api/telegram/webhook';
-const EXPECTED_MINI_APP='https://drfx.company/telegram';
+const EXPECTED_WEBHOOK='https://drfxai.top/api/telegram/webhook';
+const EXPECTED_MINI_APP='https://drfxai.top/telegram';
 let cached=null,expires=0;
 const bool=x=>x===true;
 async function probe(botToken,method,fetcher,payload={}){

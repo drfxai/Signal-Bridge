@@ -67,7 +67,7 @@ async function listChats(env,user){
  const rows=await env.DB.prepare("SELECT c.chat_id,c.title,c.chat_type,c.username,c.bot_status,c.can_post,w.id AS hook_id,w.status AS hook_status,w.encrypted_token,w.nonce,w.sent_count,w.last_used_at,w.last_error FROM tg_bot_chat_users cu JOIN tg_bot_chats c ON c.chat_id=cu.chat_id LEFT JOIN tg_channel_webhooks w ON w.chat_id=c.chat_id AND w.user_id=? WHERE cu.telegram_id=? AND c.bot_status IN ('administrator','creator','member') ORDER BY c.updated_at DESC LIMIT 25").bind(user.id,user.telegram_id).all();
  return rows.results||[];
 }
-const hookUrl=token=>'https://drfx.company'+CHANNEL_HOOK_PATH+token;
+const hookUrl=token=>'https://drfxai.top'+CHANNEL_HOOK_PATH+token;
 async function chatView(row,h){
  let webhook=null;
  if(row.hook_id){
