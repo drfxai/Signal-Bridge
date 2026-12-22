@@ -29,3 +29,6 @@ storage = "sqlite"
 [[services]]
 binding = "TELEGRAM_RELAY"
 service = "drfx-company-site"
+
+[triggers]
+crons = ["*/5 * * * *"]

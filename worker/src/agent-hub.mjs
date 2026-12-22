@@ -3,6 +3,7 @@ import {memberPolicy,policyFields,validatePolicy} from './member-policy.mjs';
 import {ingestDealBatch} from './deal-history.mjs';
 import {hasDistanceLevels} from './pip-size.mjs';
 import {normalizeEaAccount} from './ea-license.mjs';
+import {cleanupSignalHistory} from './retention.mjs';
 const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 const RECEIPT_CACHE_MS=60_000;
 const RECEIPT_CACHE_LIMIT=128;
@@ -204,6 +205,9 @@ export class AgentHub{
  }
  async replay(agentId,ws){
   const attachment=ws.deserializeAttachment()||{};if(!terminalReadyAttachment(attachment)||!await this.licenseIsValid(attachment))return;
+  // Retention law: delete PENDING commands older than 5 minutes before replay,
+  // so a stale signal is never delivered to a reconnecting EA.
+  await cleanupSignalHistory(this.env).catch(()=>{});
   const q=await this.env.DB.prepare("SELECT id,payload_json FROM commands WHERE agent_id=? AND status IN ('PENDING','DELIVERED') ORDER BY CASE WHEN status='PENDING' THEN 0 ELSE 1 END, created_at ASC LIMIT 200").bind(agentId).all();
   for(const row of q?.results||[]){
    let cmd;try{cmd=JSON.parse(row.payload_json)}catch{continue}
