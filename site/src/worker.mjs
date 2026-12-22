@@ -29,6 +29,7 @@ import { I18N_JS } from './i18n.mjs';
 import { PROMO_ASSETS } from './promo.mjs';
 import { ALERT_TEMPLATE, ensureChannelWebhook, channelApi, channelIngest, onBotMembership, channelsCommand, channelCallback, CHANNEL_HOOK_PATH } from './channel-webhooks.mjs';
 import { scalperOverview, scalperCheckout, scalperPaid, scalperGrant, claimScalperTrial, SCALPER_PLANS } from './scalper.mjs';
+import { GOD_MODE_QUANT_HTML } from './god-mode-quant.mjs';
 
 const HEAD={'x-drfx-ui-release':UI_RELEASE,'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin','x-frame-options':'DENY','permissions-policy':'camera=(),microphone=(),geolocation=()'};
 const PRICES={quarterly:47,annual:165};
@@ -1371,6 +1372,7 @@ export default {
   const art=productArt(url.pathname,request.method);if(art)return art;
   if(url.pathname.startsWith('/download/'))return eaDownload(request,env);
   if(request.method==='GET'&&url.pathname==='/')return new Response(SITE_HTML,{headers:{...HEAD,'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'; upgrade-insecure-requests"}});
+  if(request.method==='GET'&&(url.pathname==='/god-mode-quant'||url.pathname==='/god-mode-quant/'))return new Response(GOD_MODE_QUANT_HTML,{headers:{...HEAD,'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'self'; img-src 'self' data: https://i.ytimg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; frame-src https://www.youtube-nocookie.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'; upgrade-insecure-requests"}});
   if(request.method==='GET'&&(url.pathname==='/telegram'||url.pathname==='/telegram/'))return new Response(MINI_HTML,{headers:{...HEAD,'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'none'; script-src 'self' https://telegram.org; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"}});
   if(request.method==='GET'&&url.pathname==='/assets/i18n.js')return asset(I18N_JS,'text/javascript; charset=utf-8');
   if(request.method==='GET'&&url.pathname.startsWith('/assets/promo/')){
